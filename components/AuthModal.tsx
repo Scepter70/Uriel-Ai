@@ -1,38 +1,67 @@
 'use client';
 
 import { useState } from 'react';
-import { X, Github } from 'lucide-react';
+import { X, Mail, ArrowRight, ShieldCheck } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 
 interface Props {
   onClose: () => void;
 }
 
+/**
+ * AuthModal — email + one-time code (OTP) sign-in.
+ * No OAuth redirect, so it works reliably on mobile networks and static
+ * GitHub Pages hosting. The user enters their email, receives a 6-digit
+ * code, and types it back in.
+ */
 export default function AuthModal({ onClose }: Props) {
-  const [loading, setLoading] = useState<string | null>(null);
+  const [step, setStep] = useState<'email' | 'code'>('email');
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
-  const handleOAuth = async (provider: 'google' | 'github' | 'linkedin') => {
-    setLoading(provider);
+  const sendCode = async () => {
+    const clean = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    setLoading(true);
     setError(null);
-
-    // Always return to the page the user is actually on (deployed URL or
-    // localhost dev server). Supabase's allow-list must contain this URL.
-    const redirectTo =
-      typeof window !== 'undefined'
-        ? window.location.origin + window.location.pathname
-        : '';
-
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider,
-      options: { redirectTo },
+    const { error } = await supabase.auth.signInWithOtp({
+      email: clean,
+      options: { shouldCreateUser: true },
     });
-
+    setLoading(false);
     if (error) {
       setError(error.message);
-      setLoading(null);
+      return;
     }
-    // On success the browser navigates to the provider; no further action.
+    setNote(`A 6-digit code was sent to ${clean}. Check your inbox (and spam).`);
+    setStep('code');
+  };
+
+  const verifyCode = async () => {
+    if (code.trim().length < 6) {
+      setError('Enter the 6-digit code.');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    const { error } = await supabase.auth.verifyOtp({
+      email: email.trim().toLowerCase(),
+      token: code.trim(),
+      type: 'email',
+    });
+    setLoading(false);
+    if (error) {
+      setError(error.message);
+      return;
+    }
+    // Success — onAuthStateChange in page.tsx will pick up the session.
+    onClose();
   };
 
   return (
@@ -40,14 +69,20 @@ export default function AuthModal({ onClose }: Props) {
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
       onClick={onClose}
     >
-      <div className="panel w-full max-w-md p-6 animate-fade-in-up" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-6">
+      <div
+        className="panel w-full max-w-md p-6 animate-fade-in-up"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-5">
           <h2 className="text-xl font-bold">Sign in to Uriel-AI</h2>
-          <button onClick={onClose} className="btn-ghost !p-1"><X className="h-5 w-5" /></button>
+          <button onClick={onClose} className="btn-ghost !p-1">
+            <X className="h-5 w-5" />
+          </button>
         </div>
 
-        <p className="text-sm text-[var(--text-secondary)] mb-6">
-          Sign in to sync your chat history across all your devices.
+        <p className="text-sm text-[var(--text-secondary)] mb-5">
+          Enter your Gmail (or any email). We'll send a 6‑digit code — no password,
+          no redirects. Your chats will sync across all your devices.
         </p>
 
         {error && (
@@ -55,31 +90,73 @@ export default function AuthModal({ onClose }: Props) {
             {error}
           </div>
         )}
+        {note && !error && (
+          <div className="mb-4 rounded-lg bg-[var(--accent-emerald)]/10 border border-[var(--accent-emerald)]/30 p-3 text-sm text-[var(--accent-emerald)]">
+            {note}
+          </div>
+        )}
 
-        <div className="space-y-3">
-          <button
-            onClick={() => handleOAuth('google')}
-            disabled={loading !== null}
-            className="btn-primary w-full justify-center bg-white text-black hover:bg-gray-200"
-          >
-            {loading === 'google' ? 'Connecting...' : 'Continue with Google'}
-          </button>
-          <button
-            onClick={() => handleOAuth('github')}
-            disabled={loading !== null}
-            className="btn-primary w-full justify-center bg-[#24292e] hover:bg-[#1b1f23]"
-          >
-            <Github className="h-4 w-4 mr-2" />
-            {loading === 'github' ? 'Connecting...' : 'Continue with GitHub'}
-          </button>
-          <button
-            onClick={() => handleOAuth('linkedin')}
-            disabled={loading !== null}
-            className="btn-primary w-full justify-center bg-[#0077b5] hover:bg-[#006097]"
-          >
-            {loading === 'linkedin' ? 'Connecting...' : 'Continue with LinkedIn'}
-          </button>
-        </div>
+        {step === 'email' ? (
+          <div className="space-y-3">
+            <label className="block text-xs text-[var(--text-muted)]">Email</label>
+            <div className="panel flex items-center gap-2 px-3 py-2">
+              <Mail className="h-4 w-4 text-[var(--text-muted)]" />
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@gmail.com"
+                className="flex-1 bg-transparent text-[15px] focus:outline-none"
+                autoFocus
+              />
+            </div>
+            <button
+              onClick={sendCode}
+              disabled={loading}
+              className="btn-primary w-full justify-center"
+            >
+              {loading ? 'Sending…' : 'Send code'}
+              {!loading && <ArrowRight className="h-4 w-4" />}
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <label className="block text-xs text-[var(--text-muted)]">
+              6-digit code sent to {email}
+            </label>
+            <div className="panel flex items-center gap-2 px-3 py-2">
+              <ShieldCheck className="h-4 w-4 text-[var(--text-muted)]" />
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                placeholder="123456"
+                className="flex-1 bg-transparent text-[15px] tracking-widest focus:outline-none"
+                autoFocus
+              />
+            </div>
+            <button
+              onClick={verifyCode}
+              disabled={loading}
+              className="btn-primary w-full justify-center"
+            >
+              {loading ? 'Verifying…' : 'Verify & Sign in'}
+            </button>
+            <button
+              onClick={() => {
+                setStep('email');
+                setCode('');
+                setError(null);
+                setNote(null);
+              }}
+              className="btn-ghost w-full text-xs"
+            >
+              Use a different email
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
