@@ -62,7 +62,7 @@ Navigate to `http://localhost:3000` in a WebGPU-compatible browser (e.g., latest
 ## 📚 Academic & Research Citation
 If this platform contributes to your academic research, coursework, or published literature, please consider referencing it as follows:
 
-> *Chetachukwu.* (2026). *Generative AI & Multi-Agent Platform: A Dual-Engine, Browser-Based Architecture for Autonomous AI Workflows and Localized RAG*. GitHub Repository. https://github.com/YOUR_USERNAME/generative-ai-multi-agent-platform
+> *Chetachukwu.* (2026). *Generative AI & Multi-Agent Platform: A Dual-Engine, Browser-Based Architecture for Autonomous AI Workflows and Localized RAG*. GitHub Repository. https://github.com/Scepter70/Uriel-Ai/tree/main
 
 ---
 
