@@ -34,7 +34,10 @@ export default function ChatInterface({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+    scrollRef.current?.scrollTo({
+      top: scrollRef.current.scrollHeight,
+      behavior: 'smooth',
+    });
   }, [messages]);
 
   const submit = () => {
@@ -70,9 +73,16 @@ export default function ChatInterface({
             <div>
               <h2 className="text-2xl font-semibold">Welcome to Uriel-AI</h2>
               <p className="mt-2 text-sm text-[var(--text-secondary)]">
-                Run open-source LLMs directly in your browser via WebGPU, or connect
-                heavyweight cloud models. Toggle <span className="text-[var(--accent-amber)]">Agents</span> to
+                Run open-source LLMs directly in your browser via WebGPU, or
+                connect heavyweight cloud models. Toggle{' '}
+                <span className="text-[var(--accent-amber)]">Agents</span> to
                 orchestrate a Researcher → Coder → Reviewer workflow.
+              </p>
+              <p className="mt-3 text-xs text-[var(--text-muted)]">
+                Created by{' '}
+                <span className="font-medium text-[var(--text-secondary)]">
+                  Chetachukwu Sixtus Obiorah
+                </span>
               </p>
             </div>
             <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
@@ -101,12 +111,18 @@ export default function ChatInterface({
                       : 'bg-gradient-to-br from-[var(--accent-indigo)] to-[var(--accent-violet)] text-white'
                   }`}
                 >
-                  {m.role === 'user' ? <User className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
+                  {m.role === 'user' ? (
+                    <User className="h-4 w-4" />
+                  ) : (
+                    <Sparkles className="h-4 w-4" />
+                  )}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="mb-1 flex items-center gap-2 text-xs text-[var(--text-muted)]">
                     <span className="font-medium text-[var(--text-secondary)]">
-                      {m.role === 'user' ? 'You' : `Uriel (${m.engine === 'cloud' ? '☁️ Cloud' : '💻 Local'})`}
+                      {m.role === 'user'
+                        ? 'You'
+                        : `Uriel-AI (${m.engine === 'cloud' ? '☁️ Cloud' : '💻 Local'})`}
                     </span>
                   </div>
                   {m.role === 'assistant' ? (
@@ -115,12 +131,15 @@ export default function ChatInterface({
                     ) : (
                       isStreaming ? (
                         <span className="inline-flex items-center gap-2 text-sm text-[var(--text-muted)]">
-                          <Loader2 className="h-4 w-4 animate-spin" /> Thinking…
+                          <Loader2 className="h-4 w-4 animate-spin" />{' '}
+                          Thinking…
                         </span>
                       ) : null
                     )
                   ) : (
-                    <p className="whitespace-pre-wrap text-[15px]">{m.content}</p>
+                    <p className="whitespace-pre-wrap text-[15px]">
+                      {m.content}
+                    </p>
                   )}
                 </div>
               </div>
@@ -139,11 +158,17 @@ export default function ChatInterface({
               onChange={autoResize}
               onKeyDown={onKeyDown}
               rows={1}
-              placeholder={`Message Uriel-AI (${mode === 'cloud' ? 'Cloud' : 'Local WebGPU'})…`}
+              placeholder={`Message Uriel-AI (${
+                mode === 'cloud' ? 'Cloud' : 'Local WebGPU'
+              })…`}
               className="max-h-44 flex-1 resize-none bg-transparent px-2 py-2 text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />
             {isStreaming ? (
-              <button onClick={onAbort} className="btn-primary !bg-[var(--accent-rose)]" aria-label="Stop">
+              <button
+                onClick={onAbort}
+                className="btn-primary !bg-[var(--accent-rose)]"
+                aria-label="Stop"
+              >
                 <Square className="h-4 w-4" />
               </button>
             ) : (
@@ -161,7 +186,7 @@ export default function ChatInterface({
             <span>Enter to send · Shift+Enter for newline</span>
             {messages.length > 0 && (
               <button onClick={onClear} className="btn-ghost !py-1 text-xs">
-                <Trash2 className="h-3.5 w-3.5" /> Clear
+                <Trash2 className="h-3.5 w-3.5" /> Clear this chat
               </button>
             )}
           </div>
