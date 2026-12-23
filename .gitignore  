@@ -1,0 +1,48 @@
+# ==============================================================================
+# GIT IGNORE CONFIGURATION
+# ==============================================================================
+
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Testing
+coverage/
+
+# Next.js specific
+.next/
+out/
+build/
+dist/
+
+# Environment variables (CRITICAL: Never commit secrets)
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Debug logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Local RAG and Agent Memory Storage (Prevent leaking user-uploaded documents)
+/local-memory/
+*.pdf
+*.txt
+!public/**/*.txt
