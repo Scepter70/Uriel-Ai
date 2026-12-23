@@ -32,15 +32,16 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install
 
-      - name: Remove server-only API routes (Pages cannot run them)
+      - name: Remove server-only API routes (Pages cannot execute them)
         run: rm -rf app/api
 
       - name: Build static export
         env:
           PAGES_BUILD: 'true'
           NEXT_PUBLIC_BASE_PATH: '/${{ github.event.repository.name }}'
+          NEXT_PUBLIC_DEPLOY_MODE: 'pages'
         run: npm run build
 
       - name: Configure Pages
