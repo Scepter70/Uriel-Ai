@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { X, Github, Mail } from 'lucide-react';
+import { X, Github } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 
 interface Props {
@@ -16,12 +16,17 @@ export default function AuthModal({ onClose }: Props) {
     setLoading(provider);
     setError(null);
     
+    // Use the deployed URL for production, localhost for dev
+    const redirectTo = typeof window !== 'undefined' 
+      ? window.location.origin.includes('localhost') 
+        ? 'http://localhost:3000'
+        : window.location.origin + window.location.pathname
+      : '';
+    
     const { error } = await supabase.auth.signInWithOAuth({
       provider,
       options: {
-        redirectTo: typeof window !== 'undefined' 
-          ? window.location.origin + window.location.pathname 
-          : '',
+        redirectTo,
       },
     });
     
