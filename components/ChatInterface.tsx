@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Loader2, Square, Trash2, User, Sparkles } from 'lucide-react';
+import { ArrowUp, Download, Loader2, Square, Trash2, User, Sparkles } from 'lucide-react';
 import MarkdownRenderer from './MarkdownRenderer';
 import type { ChatMessage, EngineMode } from '@/lib/types';
 
@@ -9,6 +9,7 @@ interface Props {
   messages: ChatMessage[];
   isStreaming: boolean;
   mode: EngineMode;
+  status?: string;
   onSend: (prompt: string) => void;
   onAbort: () => void;
   onClear: () => void;
@@ -25,6 +26,7 @@ export default function ChatInterface({
   messages,
   isStreaming,
   mode,
+  status,
   onSend,
   onAbort,
   onClear,
@@ -38,7 +40,7 @@ export default function ChatInterface({
       top: scrollRef.current.scrollHeight,
       behavior: 'smooth',
     });
-  }, [messages]);
+  }, [messages, status]);
 
   const submit = () => {
     if (!input.trim() || isStreaming) return;
@@ -63,7 +65,6 @@ export default function ChatInterface({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* ---- Message Stream ---- */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-6">
         {messages.length === 0 ? (
           <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-6 text-center">
@@ -128,18 +129,20 @@ export default function ChatInterface({
                   {m.role === 'assistant' ? (
                     m.content ? (
                       <MarkdownRenderer content={m.content} />
-                    ) : (
-                      isStreaming ? (
-                        <span className="inline-flex items-center gap-2 text-sm text-[var(--text-muted)]">
-                          <Loader2 className="h-4 w-4 animate-spin" />{' '}
-                          Thinking…
+                    ) : isStreaming ? (
+                      status ? (
+                        <span className="inline-flex items-center gap-2 text-sm text-[var(--accent-cyan)]">
+                          <Download className="h-4 w-4 animate-pulse" />
+                          {status}
                         </span>
-                      ) : null
-                    )
+                      ) : (
+                        <span className="inline-flex items-center gap-2 text-sm text-[var(--text-muted)]">
+                          <Loader2 className="h-4 w-4 animate-spin" /> Thinking…
+                        </span>
+                      )
+                    ) : null
                   ) : (
-                    <p className="whitespace-pre-wrap text-[15px]">
-                      {m.content}
-                    </p>
+                    <p className="whitespace-pre-wrap text-[15px]">{m.content}</p>
                   )}
                 </div>
               </div>
@@ -148,7 +151,6 @@ export default function ChatInterface({
         )}
       </div>
 
-      {/* ---- Composer ---- */}
       <div className="border-t border-[var(--border-subtle)] px-4 py-3">
         <div className="mx-auto max-w-3xl">
           <div className="panel flex items-end gap-2 p-2">
