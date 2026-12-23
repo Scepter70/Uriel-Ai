@@ -7,7 +7,7 @@ import AgentWorkspace from '@/components/AgentWorkspace';
 import FileUpload from '@/components/FileUpload';
 import SettingsPanel from '@/components/SettingsPanel';
 import ChatSidebar from '@/components/ChatSidebar';
-import { streamLocalChat } from '@/lib/web-llm-engine';
+import { streamLocalChat, isWebGPUSupported } from '@/lib/web-llm-engine';
 import { streamCloudChat } from '@/lib/cloud-llm-engine';
 import { runAgentWorkflow } from '@/lib/agent-graph';
 import { retrieveContext } from '@/lib/local-rag';
@@ -22,9 +22,6 @@ import type {
 
 /**
  * Home — the primary orchestration surface of the Uriel-AI Platform.
- * Owns conversation history (persisted to localStorage), engine selection,
- * agent telemetry, and RAG memory.
- *
  * Created by Chetachukwu Sixtus Obiorah.
  */
 export default function Home() {
@@ -33,6 +30,7 @@ export default function Home() {
   const [mode, setMode] = useState<EngineMode>('browser');
   const [useAgentOrchestration, setUseAgentOrchestration] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [localStatus, setLocalStatus] = useState('');
   const [agentEvents, setAgentEvents] = useState<AgentEvent[]>([]);
   const [memoryDocs, setMemoryDocs] = useState<MemoryDocument[]>([]);
   const [showSettings, setShowSettings] = useState(false);
@@ -45,7 +43,6 @@ export default function Home() {
   const activeConversation = conversations.find((c) => c.id === activeId) ?? null;
   const messages = activeConversation?.messages ?? [];
 
-  /* ---- Load history on first mount ---- */
   useEffect(() => {
     const loaded = loadConversations();
     if (loaded.length > 0) {
@@ -57,20 +54,6 @@ export default function Home() {
       setActiveId(first.id);
     }
   }, []);
-
-  /** Mutates the active conversation and persists the whole list. */
-  const mutateActive = useCallback(
-    (fn: (c: Conversation) => Conversation, persist = true) => {
-      setConversations((prev) => {
-        const next = prev.map((c) =>
-          c.id === activeIdRef.current ? fn(c) : c
-        );
-        if (persist) saveConversations(next);
-        return next;
-      });
-    },
-    []
-  );
 
   const appendAgentEvent = useCallback((event: AgentEvent) => {
     setAgentEvents((prev) => {
@@ -107,15 +90,13 @@ export default function Home() {
         engine: mode,
       };
 
-      // Append both messages; auto-title the conversation from the first prompt.
       setConversations((prev) => {
         const next = prev.map((c) =>
           c.id === convId
             ? {
                 ...c,
                 messages: [...c.messages, userMsg, assistantMsg],
-                title:
-                  c.messages.length === 0 ? prompt.slice(0, 48) : c.title,
+                title: c.messages.length === 0 ? prompt.slice(0, 48) : c.title,
                 updatedAt: Date.now(),
                 mode,
                 agentsEnabled: useAgentOrchestration,
@@ -128,6 +109,7 @@ export default function Home() {
 
       setIsStreaming(true);
       setAgentEvents([]);
+      setLocalStatus('');
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -139,9 +121,7 @@ export default function Home() {
               ? {
                   ...c,
                   messages: c.messages.map((m) =>
-                    m.id === assistantId
-                      ? { ...m, content: m.content + token }
-                      : m
+                    m.id === assistantId ? { ...m, content: m.content + token } : m
                   ),
                 }
               : c
@@ -176,9 +156,16 @@ export default function Home() {
             onAgentEvent: appendAgentEvent,
           });
         } else if (mode === 'browser') {
+          if (!isWebGPUSupported()) {
+            throw new Error(
+              'WebGPU is not available in this browser. Switch to Cloud mode (needs an API key in Settings).'
+            );
+          }
+          setLocalStatus('Preparing local model…');
           await streamLocalChat(history, {
             onToken: updateAssistant,
             signal: controller.signal,
+            onInitProgress: (p) => setLocalStatus(p.text),
           });
         } else {
           await streamCloudChat(history, {
@@ -204,8 +191,8 @@ export default function Home() {
         );
       } finally {
         setIsStreaming(false);
+        setLocalStatus('');
         abortRef.current = null;
-        // Final persist of the completed conversation.
         setConversations((prev) => {
           const next = prev.map((c) =>
             c.id === convId ? { ...c, updatedAt: Date.now() } : c
@@ -221,12 +208,19 @@ export default function Home() {
   const handleAbort = useCallback(() => {
     abortRef.current?.abort();
     setIsStreaming(false);
+    setLocalStatus('');
   }, []);
 
   const handleClear = useCallback(() => {
-    mutateActive((c) => ({ ...c, messages: [], title: 'New chat' }));
+    setConversations((prev) => {
+      const next = prev.map((c) =>
+        c.id === activeIdRef.current ? { ...c, messages: [], title: 'New chat' } : c
+      );
+      saveConversations(next);
+      return next;
+    });
     setAgentEvents([]);
-  }, [mutateActive]);
+  }, []);
 
   const handleNewChat = useCallback(() => {
     abortRef.current?.abort();
@@ -271,7 +265,6 @@ export default function Home() {
 
   return (
     <main className="flex h-screen flex-col overflow-hidden">
-      {/* ---- Top Navigation ---- */}
       <header className="glass z-20 flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
         <div className="flex items-center gap-3">
           <button
@@ -338,7 +331,6 @@ export default function Home() {
         </div>
       </header>
 
-      {/* ---- Workspace Grid ---- */}
       <div className="flex flex-1 overflow-hidden">
         <ChatSidebar
           conversations={conversations}
@@ -355,6 +347,7 @@ export default function Home() {
             messages={messages}
             isStreaming={isStreaming}
             mode={mode}
+            status={localStatus}
             onSend={handleSend}
             onAbort={handleAbort}
             onClear={handleClear}
