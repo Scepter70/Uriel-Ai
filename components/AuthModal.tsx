@@ -15,33 +15,37 @@ export default function AuthModal({ onClose }: Props) {
   const handleOAuth = async (provider: 'google' | 'github' | 'linkedin') => {
     setLoading(provider);
     setError(null);
-    
-    // Use the deployed URL for production, localhost for dev
-    const redirectTo = typeof window !== 'undefined' 
-      ? window.location.origin.includes('localhost') 
-        ? 'http://localhost:3000'
-        : window.location.origin + window.location.pathname
-      : '';
-    
+
+    // Always return to the page the user is actually on (deployed URL or
+    // localhost dev server). Supabase's allow-list must contain this URL.
+    const redirectTo =
+      typeof window !== 'undefined'
+        ? window.location.origin + window.location.pathname
+        : '';
+
     const { error } = await supabase.auth.signInWithOAuth({
       provider,
-      options: {
-        redirectTo,
-      },
+      options: { redirectTo },
     });
-    
-    if (error) setError(error.message);
-    setLoading(null);
+
+    if (error) {
+      setError(error.message);
+      setLoading(null);
+    }
+    // On success the browser navigates to the provider; no further action.
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      onClick={onClose}
+    >
       <div className="panel w-full max-w-md p-6 animate-fade-in-up" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-6">
           <h2 className="text-xl font-bold">Sign in to Uriel-AI</h2>
           <button onClick={onClose} className="btn-ghost !p-1"><X className="h-5 w-5" /></button>
         </div>
-        
+
         <p className="text-sm text-[var(--text-secondary)] mb-6">
           Sign in to sync your chat history across all your devices.
         </p>
