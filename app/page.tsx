@@ -24,6 +24,19 @@ import type {
   MemoryDocument,
 } from '@/lib/types';
 
+const DRAFT_KEY = 'uriel-draft-v1';
+
+/** Merge two conversation lists by id, keeping the newer copy of each. */
+function mergeConversations(local: Conversation[], cloud: Conversation[]): Conversation[] {
+  const map = new Map<string, Conversation>();
+  for (const c of local) map.set(c.id, c);
+  for (const c of cloud) {
+    const existing = map.get(c.id);
+    if (!existing || c.updatedAt >= existing.updatedAt) map.set(c.id, c);
+  }
+  return [...map.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
 export default function Home() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -41,36 +54,59 @@ export default function Home() {
   const abortRef = useRef<AbortController | null>(null);
   const activeIdRef = useRef<string | null>(null);
   activeIdRef.current = activeId;
-  const hasFetchedRef = useRef(false);
+  const cloudMergedRef = useRef(false);
 
   const activeConversation = conversations.find((c) => c.id === activeId) ?? null;
   const messages = activeConversation?.messages ?? [];
 
-  // Auth listener - preserve local chats when cloud is empty
+  /* ---- 1. On mount: ALWAYS restore local chats first (never start empty) ---- */
   useEffect(() => {
-    if (!isSupabaseConfigured) {
-      setConversations(loadConversations());
-      if (conversations.length > 0) setActiveId(conversations[0].id);
-      return;
+    const local = loadConversations();
+    if (local.length > 0) {
+      setConversations(local);
+      setActiveId(local[0].id);
+    } else {
+      const first = createConversation();
+      setConversations([first]);
+      setActiveId(first.id);
     }
+  }, []);
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+  /* ---- 2. Auth listener: merge cloud into local, never wipe ---- */
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null);
-      if (session?.user && !hasFetchedRef.current) {
-        hasFetchedRef.current = true;
+
+      if (session?.user && !cloudMergedRef.current) {
+        cloudMergedRef.current = true;
         fetchCloudConversations(session.user.id).then((cloudConvs) => {
           if (cloudConvs.length > 0) {
-            setConversations(cloudConvs);
-            setActiveId(cloudConvs[0].id);
+            setConversations((prev) => {
+              const merged = mergeConversations(prev, cloudConvs);
+              saveConversations(merged);
+              return merged;
+            });
           }
-          // If cloudConvs is empty, keep the current local conversations
         });
       } else if (!session?.user) {
-        hasFetchedRef.current = false;
-        // Don't replace conversations on sign-out, keep what's there
+        cloudMergedRef.current = false;
+        // Keep whatever is on screen (local). Do NOT clear.
       }
     });
+
     return () => subscription.unsubscribe();
+  }, []);
+
+  /* ---- 3. Clean the #access_token from the URL after Supabase reads it ---- */
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.hash.includes('access_token')) {
+      const t = setTimeout(() => {
+        window.history.replaceState(null, '', window.location.pathname);
+      }, 1500);
+      return () => clearTimeout(t);
+    }
   }, []);
 
   const appendAgentEvent = useCallback((event: AgentEvent) => {
@@ -97,11 +133,18 @@ export default function Home() {
       const assistantMsg: ChatMessage = { id: assistantId, role: 'assistant', content: '', createdAt: Date.now(), engine: mode };
 
       setConversations((prev) => {
-        const next = prev.map((c) => c.id === convId ? { ...c, messages: [...c.messages, userMsg, assistantMsg], title: c.messages.length === 0 ? prompt.slice(0, 48) : c.title, updatedAt: Date.now(), mode, agentsEnabled: useAgentOrchestration } : c);
+        const next = prev.map((c) =>
+          c.id === convId
+            ? { ...c, messages: [...c.messages, userMsg, assistantMsg], title: c.messages.length === 0 ? prompt.slice(0, 48) : c.title, updatedAt: Date.now(), mode, agentsEnabled: useAgentOrchestration }
+            : c
+        );
         saveConversations(next);
-        if (user && isSupabaseConfigured) upsertConversation(next.find(c => c.id === convId)!, user.id);
+        if (user && isSupabaseConfigured) upsertConversation(next.find((c) => c.id === convId)!, user.id);
         return next;
       });
+
+      // Clear the saved draft for this conversation now that it was sent.
+      try { localStorage.removeItem(`${DRAFT_KEY}:${convId}`); } catch { /* ignore */ }
 
       setIsStreaming(true);
       setAgentEvents([]);
@@ -111,7 +154,13 @@ export default function Home() {
       abortRef.current = controller;
 
       const updateAssistant = (token: string) => {
-        setConversations((prev) => prev.map((c) => c.id === convId ? { ...c, messages: c.messages.map((m) => m.id === assistantId ? { ...m, content: m.content + token } : m) } : c));
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === convId
+              ? { ...c, messages: c.messages.map((m) => (m.id === assistantId ? { ...m, content: m.content + token } : m)) }
+              : c
+          )
+        );
       };
 
       try {
@@ -121,23 +170,32 @@ export default function Home() {
           ...priorMessages, userMsg,
         ];
 
-        if (useAgentOrchestration) await runAgentWorkflow({ prompt, history, mode, signal: controller.signal, onToken: updateAssistant, onAgentEvent: appendAgentEvent });
-        else if (mode === 'browser') {
-          if (!isWebGPUSupported()) throw new Error('WebGPU not available. Switch to Cloud.');
+        if (useAgentOrchestration) {
+          await runAgentWorkflow({ prompt, history, mode, signal: controller.signal, onToken: updateAssistant, onAgentEvent: appendAgentEvent });
+        } else if (mode === 'browser') {
+          if (!isWebGPUSupported()) throw new Error('WebGPU not available in this browser. Switch to Cloud mode (add an API key in Settings).');
           setLocalStatus('Preparing local model…');
           await streamLocalChat(history, { onToken: updateAssistant, signal: controller.signal, onInitProgress: (p) => setLocalStatus(p.text) });
-        } else await streamCloudChat(history, { onToken: updateAssistant, signal: controller.signal });
+        } else {
+          await streamCloudChat(history, { onToken: updateAssistant, signal: controller.signal });
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unknown error';
-        setConversations((prev) => prev.map((c) => c.id === convId ? { ...c, messages: c.messages.map((m) => m.id === assistantId ? { ...m, content: `⚠️ ${msg}`, isError: true } : m) } : c));
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === convId
+              ? { ...c, messages: c.messages.map((m) => (m.id === assistantId ? { ...m, content: `⚠️ ${msg}`, isError: true } : m)) }
+              : c
+          )
+        );
       } finally {
         setIsStreaming(false);
         setLocalStatus('');
         abortRef.current = null;
         setConversations((prev) => {
-          const next = prev.map((c) => c.id === convId ? { ...c, updatedAt: Date.now() } : c);
+          const next = prev.map((c) => (c.id === convId ? { ...c, updatedAt: Date.now() } : c));
           saveConversations(next);
-          if (user && isSupabaseConfigured) upsertConversation(next.find(c => c.id === convId)!, user.id);
+          if (user && isSupabaseConfigured) upsertConversation(next.find((c) => c.id === convId)!, user.id);
           return next;
         });
       }
@@ -146,12 +204,12 @@ export default function Home() {
   );
 
   const handleAbort = useCallback(() => { abortRef.current?.abort(); setIsStreaming(false); setLocalStatus(''); }, []);
-  
+
   const handleClear = useCallback(() => {
     setConversations((prev) => {
-      const next = prev.map((c) => c.id === activeIdRef.current ? { ...c, messages: [], title: 'New chat' } : c);
+      const next = prev.map((c) => (c.id === activeIdRef.current ? { ...c, messages: [], title: 'New chat' } : c));
       saveConversations(next);
-      if (user && isSupabaseConfigured) upsertConversation(next.find(c => c.id === activeIdRef.current)!, user.id);
+      if (user && isSupabaseConfigured) { const t = next.find((c) => c.id === activeIdRef.current); if (t) upsertConversation(t, user.id); }
       return next;
     });
     setAgentEvents([]);
@@ -160,16 +218,11 @@ export default function Home() {
   const handleNewChat = useCallback(() => {
     abortRef.current?.abort();
     const fresh = createConversation();
-    setConversations((prev) => {
-      const next = [fresh, ...prev];
-      saveConversations(next);
-      if (user && isSupabaseConfigured) upsertConversation(fresh, user.id);
-      return next;
-    });
+    setConversations((prev) => { const next = [fresh, ...prev]; saveConversations(next); return next; });
     setActiveId(fresh.id);
     setAgentEvents([]);
     setSidebarOpen(false);
-  }, [user]);
+  }, []);
 
   const handleSelectChat = useCallback((id: string) => { abortRef.current?.abort(); setIsStreaming(false); setActiveId(id); setAgentEvents([]); setSidebarOpen(false); }, []);
 
@@ -177,27 +230,21 @@ export default function Home() {
     abortRef.current?.abort();
     setIsStreaming(false);
     if (user && isSupabaseConfigured) await deleteConversation(id);
-    const remaining = conversations.filter((c) => c.id !== id);
-    if (remaining.length === 0) {
-      const fresh = createConversation();
-      setConversations([fresh]);
-      saveConversations([fresh]);
-      if (user && isSupabaseConfigured) upsertConversation(fresh, user.id);
-      setActiveId(fresh.id);
-    } else {
-      setConversations(remaining);
-      saveConversations(remaining);
-      if (id === activeId) setActiveId(remaining[0].id);
-    }
+    setConversations((prev) => {
+      const remaining = prev.filter((c) => c.id !== id);
+      const finalList = remaining.length === 0 ? [createConversation()] : remaining;
+      saveConversations(finalList);
+      if (id === activeIdRef.current) setActiveId(finalList[0].id);
+      return finalList;
+    });
     setAgentEvents([]);
-  }, [conversations, activeId, user]);
+  }, [user]);
 
-  const handleSignOut = async () => { 
+  const handleSignOut = async () => {
     if (!isSupabaseConfigured) return;
-    await supabase.auth.signOut(); 
-    setUser(null); 
-    hasFetchedRef.current = false;
-    // Keep conversations, don't clear them
+    await supabase.auth.signOut();
+    setUser(null);
+    cloudMergedRef.current = false;
   };
 
   return (
@@ -217,7 +264,7 @@ export default function Home() {
           <button onClick={() => setShowSettings(true)} className="btn-ghost"><Settings className="h-4 w-4" /></button>
           {isSupabaseConfigured && (
             user ? (
-              <button onClick={handleSignOut} className="btn-ghost" title={user.email}><LogOut className="h-4 w-4" /></button>
+              <button onClick={handleSignOut} className="btn-ghost" title={user.email ?? ''}><LogOut className="h-4 w-4" /></button>
             ) : (
               <button onClick={() => setShowAuth(true)} className="btn-primary !px-3"><LogIn className="h-4 w-4" /> Sign In</button>
             )
