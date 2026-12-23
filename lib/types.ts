@@ -47,11 +47,15 @@ export interface StoredApiKeys {
   tavily?: string;
 }
 
+/**
+ * Options for a single user turn. Note: agent orchestration is decided by the
+ * UI (page.tsx) BEFORE calling runAgentWorkflow, so it is intentionally NOT
+ * part of this contract.
+ */
 export interface SendOptions {
   prompt: string;
   history: ChatMessage[];
   mode: EngineMode;
-  useAgentOrchestration: boolean;
   signal: AbortSignal;
   onToken: (token: string) => void;
   onAgentEvent: (event: AgentEvent) => void;
