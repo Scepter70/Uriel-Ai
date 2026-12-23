@@ -14,7 +14,7 @@ import { streamCloudChat } from '@/lib/cloud-llm-engine';
 import { runAgentWorkflow } from '@/lib/agent-graph';
 import { retrieveContext } from '@/lib/local-rag';
 import { createConversation, loadConversations, saveConversations } from '@/lib/chat-store';
-import { supabase } from '@/lib/supabase';
+import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { fetchCloudConversations, upsertConversation, deleteConversation } from '@/lib/chat-sync';
 import type {
   AgentEvent,
@@ -46,8 +46,15 @@ export default function Home() {
   const activeConversation = conversations.find((c) => c.id === activeId) ?? null;
   const messages = activeConversation?.messages ?? [];
 
-  // Auth listener
+  // Auth listener - only runs if Supabase is configured
   useEffect(() => {
+    if (!isSupabaseConfigured) {
+      // Fall back to localStorage
+      setConversations(loadConversations());
+      if (conversations.length > 0) setActiveId(conversations[0].id);
+      return;
+    }
+
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       setUser(session?.user ?? null);
       if (session?.user && !hasFetchedRef.current) {
@@ -93,7 +100,7 @@ export default function Home() {
       setConversations((prev) => {
         const next = prev.map((c) => c.id === convId ? { ...c, messages: [...c.messages, userMsg, assistantMsg], title: c.messages.length === 0 ? prompt.slice(0, 48) : c.title, updatedAt: Date.now(), mode, agentsEnabled: useAgentOrchestration } : c);
         saveConversations(next);
-        if (user) upsertConversation(next.find(c => c.id === convId)!, user.id);
+        if (user && isSupabaseConfigured) upsertConversation(next.find(c => c.id === convId)!, user.id);
         return next;
       });
 
@@ -131,7 +138,7 @@ export default function Home() {
         setConversations((prev) => {
           const next = prev.map((c) => c.id === convId ? { ...c, updatedAt: Date.now() } : c);
           saveConversations(next);
-          if (user) upsertConversation(next.find(c => c.id === convId)!, user.id);
+          if (user && isSupabaseConfigured) upsertConversation(next.find(c => c.id === convId)!, user.id);
           return next;
         });
       }
@@ -140,11 +147,12 @@ export default function Home() {
   );
 
   const handleAbort = useCallback(() => { abortRef.current?.abort(); setIsStreaming(false); setLocalStatus(''); }, []);
+  
   const handleClear = useCallback(() => {
     setConversations((prev) => {
       const next = prev.map((c) => c.id === activeIdRef.current ? { ...c, messages: [], title: 'New chat' } : c);
       saveConversations(next);
-      if (user) upsertConversation(next.find(c => c.id === activeIdRef.current)!, user.id);
+      if (user && isSupabaseConfigured) upsertConversation(next.find(c => c.id === activeIdRef.current)!, user.id);
       return next;
     });
     setAgentEvents([]);
@@ -156,7 +164,7 @@ export default function Home() {
     setConversations((prev) => {
       const next = [fresh, ...prev];
       saveConversations(next);
-      if (user) upsertConversation(fresh, user.id);
+      if (user && isSupabaseConfigured) upsertConversation(fresh, user.id);
       return next;
     });
     setActiveId(fresh.id);
@@ -169,13 +177,13 @@ export default function Home() {
   const handleDeleteChat = useCallback(async (id: string) => {
     abortRef.current?.abort();
     setIsStreaming(false);
-    if (user) await deleteConversation(id);
+    if (user && isSupabaseConfigured) await deleteConversation(id);
     const remaining = conversations.filter((c) => c.id !== id);
     if (remaining.length === 0) {
       const fresh = createConversation();
       setConversations([fresh]);
       saveConversations([fresh]);
-      if (user) upsertConversation(fresh, user.id);
+      if (user && isSupabaseConfigured) upsertConversation(fresh, user.id);
       setActiveId(fresh.id);
     } else {
       setConversations(remaining);
@@ -186,6 +194,7 @@ export default function Home() {
   }, [conversations, activeId, user]);
 
   const handleSignOut = async () => { 
+    if (!isSupabaseConfigured) return;
     await supabase.auth.signOut(); 
     setUser(null); 
     setConversations(loadConversations()); 
@@ -207,10 +216,12 @@ export default function Home() {
           </div>
           <button onClick={() => setUseAgentOrchestration((v) => !v)} className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all ${useAgentOrchestration ? 'border-[var(--accent-amber)] bg-[var(--accent-amber)]/15 text-[var(--accent-amber)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white'}`}><Bot className="h-3.5 w-3.5" /> Agents {useAgentOrchestration ? 'ON' : 'OFF'}</button>
           <button onClick={() => setShowSettings(true)} className="btn-ghost"><Settings className="h-4 w-4" /></button>
-          {user ? (
-            <button onClick={handleSignOut} className="btn-ghost" title={user.email}><LogOut className="h-4 w-4" /></button>
-          ) : (
-            <button onClick={() => setShowAuth(true)} className="btn-primary !px-3"><LogIn className="h-4 w-4" /> Sign In</button>
+          {isSupabaseConfigured && (
+            user ? (
+              <button onClick={handleSignOut} className="btn-ghost" title={user.email}><LogOut className="h-4 w-4" /></button>
+            ) : (
+              <button onClick={() => setShowAuth(true)} className="btn-primary !px-3"><LogIn className="h-4 w-4" /> Sign In</button>
+            )
           )}
         </div>
       </header>
@@ -225,7 +236,7 @@ export default function Home() {
       </div>
 
       {showSettings && <SettingsPanel mode={mode} onClose={() => setShowSettings(false)} />}
-      {showAuth && <AuthModal onClose={() => setShowAuth(false)} />}
+      {showAuth && isSupabaseConfigured && <AuthModal onClose={() => setShowAuth(false)} />}
     </main>
   );
 }
