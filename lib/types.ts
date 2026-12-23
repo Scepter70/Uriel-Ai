@@ -33,6 +33,17 @@ export interface ChatMessage {
   isError?: boolean;
 }
 
+/** A single persisted conversation thread (ChatGPT-style history). */
+export interface Conversation {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  createdAt: number;
+  updatedAt: number;
+  mode: EngineMode;
+  agentsEnabled: boolean;
+}
+
 export interface MemoryDocument {
   id: string;
   name: string;
@@ -48,9 +59,8 @@ export interface StoredApiKeys {
 }
 
 /**
- * Options for a single user turn. Note: agent orchestration is decided by the
- * UI (page.tsx) BEFORE calling runAgentWorkflow, so it is intentionally NOT
- * part of this contract.
+ * Options for a single user turn. Agent orchestration is decided by the UI
+ * BEFORE calling runAgentWorkflow, so it is intentionally not part of this contract.
  */
 export interface SendOptions {
   prompt: string;
