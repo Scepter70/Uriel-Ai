@@ -1,3 +1,0 @@
-# This file disables Jekyll processing on GitHub Pages so that files and
-# directories beginning with an underscore (e.g. Next.js _next/ assets)
-# are served correctly.
