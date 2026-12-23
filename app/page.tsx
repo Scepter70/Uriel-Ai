@@ -46,10 +46,9 @@ export default function Home() {
   const activeConversation = conversations.find((c) => c.id === activeId) ?? null;
   const messages = activeConversation?.messages ?? [];
 
-  // Auth listener - only runs if Supabase is configured
+  // Auth listener - preserve local chats when cloud is empty
   useEffect(() => {
     if (!isSupabaseConfigured) {
-      // Fall back to localStorage
       setConversations(loadConversations());
       if (conversations.length > 0) setActiveId(conversations[0].id);
       return;
@@ -64,11 +63,11 @@ export default function Home() {
             setConversations(cloudConvs);
             setActiveId(cloudConvs[0].id);
           }
+          // If cloudConvs is empty, keep the current local conversations
         });
       } else if (!session?.user) {
         hasFetchedRef.current = false;
-        setConversations(loadConversations());
-        if (conversations.length > 0) setActiveId(conversations[0].id);
+        // Don't replace conversations on sign-out, keep what's there
       }
     });
     return () => subscription.unsubscribe();
@@ -197,8 +196,8 @@ export default function Home() {
     if (!isSupabaseConfigured) return;
     await supabase.auth.signOut(); 
     setUser(null); 
-    setConversations(loadConversations()); 
-    if (conversations.length > 0) setActiveId(conversations[0].id);
+    hasFetchedRef.current = false;
+    // Keep conversations, don't clear them
   };
 
   return (
