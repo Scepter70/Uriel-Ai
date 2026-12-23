@@ -1,18 +1,8 @@
-/**
- * web-llm-engine.ts
- * ----------------------------------------------------------------------------
- * Browser Mode: executes open-source LLMs entirely on-device via WebGPU using
- * @mlc-ai/web-llm. No network requests, no API keys, no data leaves the device.
- * Ideal for privacy-sensitive research and offline demonstrations.
- * ----------------------------------------------------------------------------
- */
 import { CreateMLCEngine, type MLCEngineInterface } from '@mlc-ai/web-llm';
 import type { ChatMessage } from './types';
 
-/** Lightweight, WebGPU-friendly default model (~1 GB VRAM). */
 export const DEFAULT_LOCAL_MODEL = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
 
-/** Curated model catalog exposed to the UI. */
 export const LOCAL_MODELS = [
   { id: 'Llama-3.2-1B-Instruct-q4f16_1-MLC', label: 'Llama 3.2 1B (fast, ~1 GB)' },
   { id: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 1.5B (balanced)' },
@@ -21,8 +11,8 @@ export const LOCAL_MODELS = [
 
 let enginePromise: Promise<MLCEngineInterface> | null = null;
 let currentModel = DEFAULT_LOCAL_MODEL;
+let isInitializing = false;
 
-/** Detects WebGPU availability before attempting model download. */
 export function isWebGPUSupported(): boolean {
   return typeof navigator !== 'undefined' && 'gpu' in navigator;
 }
@@ -32,10 +22,6 @@ export type InitProgressHandler = (progress: {
   text: string;
 }) => void;
 
-/**
- * Lazily creates (or reuses) the singleton WebLLM engine.
- * Downloads are cached by the browser (Cache API), so subsequent loads are instant.
- */
 export async function getEngine(
   modelId: string = currentModel,
   onProgress?: InitProgressHandler
@@ -46,17 +32,33 @@ export async function getEngine(
     );
   }
 
-  if (enginePromise && modelId === currentModel) {
-    return enginePromise;
+  // Return existing engine if same model
+  if (enginePromise && modelId === currentModel && !isInitializing) {
+    try {
+      const engine = await enginePromise;
+      // Check if engine is still valid
+      if (engine) return engine;
+    } catch {
+      // Engine failed, recreate
+      enginePromise = null;
+    }
   }
 
+  isInitializing = true;
   currentModel = modelId;
+  
   enginePromise = CreateMLCEngine(modelId, {
     initProgressCallback: onProgress,
-  }).catch((err) => {
-    enginePromise = null; // allow retry after failure
-    throw err;
-  });
+  })
+    .then((engine) => {
+      isInitializing = false;
+      return engine;
+    })
+    .catch((err) => {
+      isInitializing = false;
+      enginePromise = null;
+      throw err;
+    });
 
   return enginePromise;
 }
@@ -67,10 +69,6 @@ function toWebLLMMessages(history: ChatMessage[]) {
     .map((m) => ({ role: m.role, content: m.content }));
 }
 
-/**
- * Streams a local chat completion token-by-token.
- * Respects the AbortSignal so the UI "Stop" button halts generation instantly.
- */
 export async function streamLocalChat(
   history: ChatMessage[],
   opts: {
@@ -80,21 +78,34 @@ export async function streamLocalChat(
     onInitProgress?: InitProgressHandler;
   }
 ): Promise<void> {
-  const engine = await getEngine(opts.modelId ?? currentModel, opts.onInitProgress);
+  let engine: MLCEngineInterface;
+  try {
+    engine = await getEngine(opts.modelId ?? currentModel, opts.onInitProgress);
+  } catch (err) {
+    throw new Error(`Failed to initialize model: ${err instanceof Error ? err.message : 'Unknown error'}. Try refreshing the page.`);
+  }
 
-  const stream = await engine.chat.completions.create({
-    messages: toWebLLMMessages(history),
-    stream: true,
-    temperature: 0.7,
-    max_tokens: 2048,
-  });
+  try {
+    const stream = await engine.chat.completions.create({
+      messages: toWebLLMMessages(history),
+      stream: true,
+      temperature: 0.7,
+      max_tokens: 2048,
+    });
 
-  for await (const chunk of stream) {
-    if (opts.signal.aborted) {
-      await engine.interruptGenerate();
-      break;
+    for await (const chunk of stream) {
+      if (opts.signal.aborted) {
+        await engine.interruptGenerate();
+        break;
+      }
+      const delta = chunk.choices?.[0]?.delta?.content;
+      if (delta) opts.onToken(delta);
     }
-    const delta = chunk.choices?.[0]?.delta?.content;
-    if (delta) opts.onToken(delta);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unknown error';
+    if (msg.includes('disposed') || msg.includes('no longer exists')) {
+      throw new Error('GPU context was lost. Please refresh the page and try again.');
+    }
+    throw err;
   }
 }
