@@ -98,12 +98,3 @@ export async function streamLocalChat(
     if (delta) opts.onToken(delta);
   }
 }
-
-/** Clears the cached engine (e.g., when switching models). */
-export async function resetEngine(): Promise<void> {
-  if (enginePromise) {
-    const engine = await enginePromise;
-    await engine.reset();
-    enginePromise = null;
-  }
-}
