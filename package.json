@@ -12,6 +12,7 @@
   "dependencies": {
     "@ai-sdk/openai": "^1.0.0",
     "@mlc-ai/web-llm": "^0.2.73",
+    "@supabase/supabase-js": "^2.45.4",
     "ai": "^4.3.0",
     "lucide-react": "^0.400.0",
     "next": "14.2.5",
