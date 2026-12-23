@@ -10,7 +10,7 @@
     "lint": "next lint"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^1.4.0",
+    "@ai-sdk/openai": "^1.0.0",
     "@mlc-ai/web-llm": "^0.2.73",
     "ai": "^4.3.0",
     "lucide-react": "^0.400.0",
