@@ -1,0 +1,156 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================================
+   DESIGN TOKENS — Uriel-AI Platform
+   A dark, high-contrast theme optimized for prolonged AI interaction sessions.
+   ========================================================================== */
+:root {
+  --bg-primary: #0a0a0f;
+  --bg-secondary: #12121a;
+  --bg-tertiary: #1a1a26;
+  --bg-elevated: #222230;
+  --border-subtle: #2a2a3a;
+  --border-active: #6366f1;
+  --text-primary: #f4f4f6;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --accent-indigo: #6366f1;
+  --accent-violet: #8b5cf6;
+  --accent-cyan: #22d3ee;
+  --accent-emerald: #10b981;
+  --accent-amber: #f59e0b;
+  --accent-rose: #f43f5e;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ---- Custom Scrollbars --------------------------------------------------- */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-subtle);
+  border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* ---- Reusable Component Classes ----------------------------------------- */
+@layer components {
+  .panel {
+    @apply rounded-xl border bg-[var(--bg-secondary)] border-[var(--border-subtle)];
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium
+           text-white transition-all duration-200
+           bg-gradient-to-r from-[var(--accent-indigo)] to-[var(--accent-violet)]
+           hover:opacity-90 hover:shadow-lg hover:shadow-indigo-500/20
+           disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium
+           text-[var(--text-secondary)] transition-colors duration-200
+           hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)];
+  }
+  .glass {
+    backdrop-filter: blur(12px);
+    background: rgba(18, 18, 26, 0.72);
+  }
+}
+
+/* ---- Animations ---------------------------------------------------------- */
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.85); }
+}
+.animate-pulse-dot {
+  animation: pulse-dot 1.2s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  0% { background-position: -400px 0; }
+  100% { background-position: 400px 0; }
+}
+.shimmer {
+  background: linear-gradient(90deg, var(--bg-tertiary) 25%, var(--bg-elevated) 50%, var(--bg-tertiary) 75%);
+  background-size: 800px 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+
+@keyframes fade-in-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-fade-in-up {
+  animation: fade-in-up 0.35s ease-out;
+}
+
+/* ---- Markdown & Code Rendering ------------------------------------------ */
+.markdown-body {
+  @apply text-[15px] leading-relaxed text-[var(--text-primary)];
+}
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3 {
+  @apply font-semibold mt-4 mb-2;
+}
+.markdown-body h1 { @apply text-2xl; }
+.markdown-body h2 { @apply text-xl; }
+.markdown-body h3 { @apply text-lg; }
+.markdown-body p { @apply my-2; }
+.markdown-body ul { @apply list-disc pl-6 my-2; }
+.markdown-body ol { @apply list-decimal pl-6 my-2; }
+.markdown-body a { @apply text-[var(--accent-cyan)] underline underline-offset-2; }
+.markdown-body blockquote {
+  @apply border-l-4 border-[var(--accent-indigo)] pl-4 my-2 text-[var(--text-secondary)] italic;
+}
+.markdown-body table {
+  @apply w-full my-3 border-collapse text-sm;
+}
+.markdown-body th,
+.markdown-body td {
+  @apply border border-[var(--border-subtle)] px-3 py-2 text-left;
+}
+.markdown-body th { @apply bg-[var(--bg-tertiary)] font-semibold; }
+.markdown-body code:not(pre code) {
+  @apply rounded px-1.5 py-0.5 text-[13px] font-mono
+         bg-[var(--bg-elevated)] text-[var(--accent-cyan)];
+}
+.markdown-body pre {
+  @apply my-3 overflow-x-auto rounded-lg border border-[var(--border-subtle)] bg-[#0d1117] p-4;
+}
+.markdown-body pre code {
+  @apply font-mono text-[13px] leading-6;
+}
+
+/* Token colors for the lightweight built-in highlighter */
+.tok-keyword { color: #ff7b72; }
+.tok-string  { color: #a5d6ff; }
+.tok-number  { color: #79c0ff; }
+.tok-comment { color: #8b949e; font-style: italic; }
+.tok-func    { color: #d2a8ff; }
+.tok-type    { color: #ffa657; }
