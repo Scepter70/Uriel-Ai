@@ -3,28 +3,29 @@ import './globals.css';
 
 /**
  * Root layout for the Uriel-AI Platform.
- * Provides global metadata, viewport configuration (critical for WebGPU
- * canvas sizing on mobile), and the application shell.
+ * Created by Chetachukwu Sixtus Obiorah.
  */
 export const metadata: Metadata = {
   title: 'Uriel-AI — Generative AI & Multi-Agent Platform',
   description:
-    'A browser-based Generative AI and Multi-Agent platform featuring dual-engine LLM support (WebGPU + Cloud), client-side RAG, and live agent orchestration.',
+    'A browser-based Generative AI and Multi-Agent platform featuring dual-engine LLM support (WebGPU + Cloud), client-side RAG, persistent chat history, and live agent orchestration.',
   keywords: [
     'Generative AI',
     'Multi-Agent',
     'WebLLM',
     'WebGPU',
     'RAG',
-    'LangGraph',
     'OpenRouter',
     'Groq',
     'Next.js',
+    'Uriel-AI',
   ],
-  authors: [{ name: 'Chetachukwu Sixtus Obi (Scepter70)' }],
+  authors: [{ name: 'Chetachukwu Sixtus Obiorah' }],
+  creator: 'Chetachukwu Sixtus Obiorah',
   openGraph: {
     title: 'Uriel-AI — Generative AI & Multi-Agent Platform',
-    description: 'Run heavy AI agent workflows locally in the browser or via the cloud.',
+    description:
+      'Run heavy AI agent workflows locally in the browser or via the cloud. Created by Chetachukwu Sixtus Obiorah.',
     type: 'website',
   },
 };
