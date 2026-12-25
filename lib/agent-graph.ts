@@ -1,12 +1,6 @@
 import { AGENT_PROMPTS, SYNTHESIS_PROMPT, makeEvent } from './agent-prompts';
 import { cloudComplete, getStoredKeys, isServerMode, streamCloudChat } from './cloud-llm-engine';
-import type { AgentEvent, AgentRole, ChatMessage, SendOptions } from './types';
-
-interface SearchResult {
-  query: string;
-  snippets: string[];
-  urls: string[];
-}
+import type { AgentEvent, AgentRole, ChatMessage } from './types';
 
 interface AgentWorkflowOptions {
   prompt: string;
@@ -17,9 +11,18 @@ interface AgentWorkflowOptions {
   onAgentEvent: (event: AgentEvent) => void;
 }
 
+/**
+ * runAgentWorkflow orchestrates a multi-agent pipeline:
+ *   Planner -> Researcher -> Coder -> Reviewer -> Synthesis
+ *
+ * It is intentionally crash-proof: any failure inside the pipeline is caught
+ * and the workflow falls back to a normal streamed answer, so toggling Agents
+ * ON can never produce a blank/black "client-side exception" screen.
+ */
 export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void> {
   const { prompt, history, mode, signal, onToken, onAgentEvent } = opts;
 
+  // One runAgent step. `agent` is typed loosely so it always satisfies makeEvent.
   const runAgent = async (
     agent: AgentRole,
     system: string,
@@ -37,11 +40,11 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
     );
     onAgentEvent({
       ...running,
-      content: text.trim() || 'No output.',
+      content: (text || '').trim() || 'No output.',
       status: 'completed',
       type: 'message',
     });
-    return text;
+    return text || '';
   };
 
   try {
@@ -51,7 +54,6 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
       prompt,
       'Decomposing the request into an execution plan...'
     );
-
     if (signal.aborted) return;
 
     const research = await runAgent(
@@ -60,7 +62,6 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
       `User request:\n${prompt}\n\nPlan:\n${plan}`,
       'Searching for relevant information...'
     );
-
     if (signal.aborted) return;
 
     const code = await runAgent(
@@ -69,7 +70,6 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
       `Plan:\n${plan}\n\nResearch:\n${research}`,
       'Drafting the solution...'
     );
-
     if (signal.aborted) return;
 
     const review = await runAgent(
@@ -78,7 +78,6 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
       `Draft:\n${code}`,
       'Reviewing for correctness and clarity...'
     );
-
     if (signal.aborted) return;
 
     const synthesisPrompt = SYNTHESIS_PROMPT
@@ -102,9 +101,17 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
   } catch (err) {
     if (signal.aborted) return;
     const msg = err instanceof Error ? err.message : 'Unknown agent error';
+
+    // Surface the failure as an event (never a thrown exception).
     onAgentEvent(
       makeEvent('Orchestrator' as AgentRole, 'error', msg, 'failed')
     );
-    onToken(`\n\n⚠️ Agent workflow failed: ${msg}`);
+
+    // Crash-proof fallback: try to still give the user a normal answer.
+    try {
+      await streamCloudChat(history, { onToken, signal });
+    } catch {
+      onToken(`\n\n⚠️ Agent workflow failed (${msg}). Switch to Cloud mode and add a Groq/Gemini key in Settings.`);
+    }
   }
 }
