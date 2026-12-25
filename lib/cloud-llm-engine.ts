@@ -1,14 +1,11 @@
 /**
  * cloud-llm-engine.ts
- * FREE, no-card providers only: Groq (primary) + Google Gemini (backup).
- * OpenRouter removed. Keys embedded as defaults so the app works on any device.
- * NOTE: repo is public — rotate these keys in the Groq/Gemini dashboards later.
+ * FREE, no-card providers: Groq (primary) + Google Gemini (backup).
+ * NO keys are embedded in this file (security). Keys come from
+ * ⚙️ Settings → Save Keys (localStorage), checked under multiple names
+ * for compatibility.
  */
 import type { ChatMessage } from './types';
-
-const DEFAULT_GROQ_KEY = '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';
-const DEFAULT_GEMINI_KEY = 'AQ.Ab8RN6LGr_9lx1UZDtjvvVtuq-23evk0_m2cdHC1qO4kEjxOkA';
-const DEFAULT_TAVILY_KEY = 'tvly-1EOg2i-sIfkHNgqr2MtmFB5Z3vXrkhnRBDZ3CVrHTtsqHOp5c';
 
 const GEMINI_MODEL = 'gemini-1.5-flash';
 const GROQ_MODELS = ['llama-3.1-8b-instant', 'llama-3.3-70b-versatile'];
@@ -23,12 +20,20 @@ const SYSTEM_PERSONA: ChatMessage = {
   createdAt: Date.now(),
 };
 
+/** Reads keys from localStorage, checking both current and legacy names. */
 export function getStoredKeys() {
-  const ls = typeof window !== 'undefined';
+  if (typeof window === 'undefined') return { groq: '', gemini: '', tavily: '' };
+  const pick = (...names: string[]) => {
+    for (const n of names) {
+      const v = localStorage.getItem(n);
+      if (v && v.trim()) return v.trim();
+    }
+    return '';
+  };
   return {
-    groq: (ls && localStorage.getItem('uriel-groq-key')) || DEFAULT_GROQ_KEY,
-    gemini: (ls && localStorage.getItem('uriel-gemini-key')) || DEFAULT_GEMINI_KEY,
-    tavily: (ls && localStorage.getItem('uriel-tavily-key')) || DEFAULT_TAVILY_KEY,
+    groq: pick('uriel-groq-key', 'groq-api-key', 'groq_key'),
+    gemini: pick('uriel-gemini-key', 'gemini-api-key', 'gemini_key'),
+    tavily: pick('uriel-tavily-key', 'tavily-api-key', 'tavily_key'),
   };
 }
 
@@ -36,29 +41,33 @@ export function isServerMode(): boolean {
   return false;
 }
 
+/** Non-streaming completion (agent pipeline). */
 export async function cloudComplete(
   messages: ChatMessage[],
   opts: { signal?: AbortSignal } = {}
 ): Promise<string> {
   const { groq, gemini } = getStoredKeys();
+  if (!groq && !gemini) {
+    throw new Error(
+      'No API key saved. Open ⚙️ Settings, paste your new Groq or Gemini key, and click "Save Keys".'
+    );
+  }
   const allMessages =
     messages[0]?.role === 'system' ? messages : [SYSTEM_PERSONA, ...messages];
 
   if (groq) {
-    try {
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groq}` },
-        body: JSON.stringify({ model: GROQ_MODELS[0], messages: allMessages, temperature: 0.7, max_tokens: 1024 }),
-        signal: opts.signal,
-      });
-      if (res.ok) {
-        const data = await res.json();
-        return data.choices?.[0]?.message?.content || '';
-      }
-    } catch {
-      /* fall through to Gemini */
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groq}` },
+      body: JSON.stringify({ model: GROQ_MODELS[0], messages: allMessages, temperature: 0.7, max_tokens: 1024 }),
+      signal: opts.signal,
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return data.choices?.[0]?.message?.content || '';
     }
+    if (res.status === 401) throw new Error('Groq key rejected (401) — paste your NEW key in Settings and Save Keys.');
+    if (res.status !== 404) throw new Error(`Groq error ${res.status}`);
   }
 
   if (gemini) {
@@ -79,16 +88,24 @@ export async function cloudComplete(
       const data = await res.json();
       return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
     }
+    if (res.status === 400 || res.status === 403) throw new Error('Gemini key rejected — paste your NEW key in Settings and Save Keys.');
+    throw new Error(`Gemini error ${res.status}`);
   }
 
-  throw new Error('No cloud key found.');
+  throw new Error('No API key saved. Open ⚙️ Settings and click "Save Keys".');
 }
 
+/** Streaming chat (normal messages). */
 export async function streamCloudChat(
   history: ChatMessage[],
   opts: { onToken: (t: string) => void; signal: AbortSignal }
 ): Promise<void> {
   const { groq, gemini } = getStoredKeys();
+  if (!groq && !gemini) {
+    throw new Error(
+      'No API key saved. Open ⚙️ Settings, paste your new Groq or Gemini key, and click "Save Keys".'
+    );
+  }
   const messages = history[0]?.role === 'system' ? history : [SYSTEM_PERSONA, ...history];
 
   if (groq) {
@@ -104,7 +121,7 @@ export async function streamCloudChat(
     await streamGemini(messages, gemini, opts);
     return;
   }
-  throw new Error('No cloud key found.');
+  throw new Error('No API key saved. Open ⚙️ Settings and click "Save Keys".');
 }
 
 async function streamGroq(
@@ -120,6 +137,7 @@ async function streamGroq(
       signal: opts.signal,
     });
     if (res.status === 404) continue;
+    if (res.status === 401) throw new Error('Groq key rejected (401) — paste your NEW key in Settings and Save Keys.');
     if (!res.ok) throw new Error(`Cloud provider error ${res.status}`);
     await readOpenAIStream(res, opts.onToken);
     return;
@@ -169,6 +187,7 @@ async function streamGemini(
       signal: opts.signal,
     }
   );
+  if (res.status === 400 || res.status === 403) throw new Error('Gemini key rejected — paste your NEW key in Settings and Save Keys.');
   if (!res.ok) throw new Error(`Cloud provider error ${res.status}`);
   const reader = res.body?.getReader();
   if (!reader) throw new Error('No stream');
