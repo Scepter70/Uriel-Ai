@@ -17,15 +17,9 @@ interface AgentWorkflowOptions {
   onAgentEvent: (event: AgentEvent) => void;
 }
 
-/**
- * runAgentWorkflow orchestrates a multi-agent pipeline:
- *   Planner → Researcher → Coder → Reviewer → Synthesis
- * Each agent produces an event that is streamed back to the UI.
- */
 export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void> {
   const { prompt, history, mode, signal, onToken, onAgentEvent } = opts;
 
-  // Helper: run a single agent step using the cloud LLM.
   const runAgent = async (
     agent: AgentRole,
     system: string,
@@ -51,7 +45,6 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
   };
 
   try {
-    // 1. PLANNER — decompose the user's request into a plan.
     const plan = await runAgent(
       'Planner',
       AGENT_PROMPTS.Planner,
@@ -61,7 +54,6 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
 
     if (signal.aborted) return;
 
-    // 2. RESEARCHER — gather relevant context / snippets.
     const research = await runAgent(
       'Researcher',
       AGENT_PROMPTS.Researcher,
@@ -71,7 +63,6 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
 
     if (signal.aborted) return;
 
-    // 3. CODER — produce a concrete answer or code.
     const code = await runAgent(
       'Coder',
       AGENT_PROMPTS.Coder,
@@ -81,7 +72,6 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
 
     if (signal.aborted) return;
 
-    // 4. REVIEWER — critique and refine.
     const review = await runAgent(
       'Reviewer',
       AGENT_PROMPTS.Reviewer,
@@ -91,7 +81,6 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
 
     if (signal.aborted) return;
 
-    // 5. SYNTHESIS — final polished answer streamed token-by-token.
     const synthesisPrompt = SYNTHESIS_PROMPT
       .replace('{{prompt}}', prompt)
       .replace('{{plan}}', plan)
@@ -106,7 +95,6 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
     if (mode === 'cloud') {
       await streamCloudChat(synthesisMessages, { onToken, signal });
     } else {
-      // Browser mode: emit a completion event using makeEvent (correct shape).
       onAgentEvent(
         makeEvent('Synthesizer' as AgentRole, 'message', 'Synthesis complete (browser mode).', 'completed')
       );
@@ -114,7 +102,6 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
   } catch (err) {
     if (signal.aborted) return;
     const msg = err instanceof Error ? err.message : 'Unknown agent error';
-    // Emit the error event using makeEvent (correct shape, no createdAt).
     onAgentEvent(
       makeEvent('Orchestrator' as AgentRole, 'error', msg, 'failed')
     );
