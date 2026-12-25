@@ -1,14 +1,19 @@
 /**
  * cloud-llm-engine.ts
- * Uses FREE, no-card providers only: Groq (primary) and Google Gemini (backup).
- * OpenRouter has been removed entirely.
+ * FREE, no-card providers only: Groq (primary) + Google Gemini (backup).
+ * OpenRouter removed. Keys embedded as defaults so the app works on any device.
  */
 import type { ChatMessage } from './types';
+
+// ===== EMBEDDED DEFAULT KEYS =====
+const DEFAULT_GROQ_KEY = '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';
+const DEFAULT_GEMINI_KEY = 'AQ.Ab8RN6LGr_9lx1UZDtjvvVtuq-23evk0_m2cdHC1qO4kEjxOkA';
+const DEFAULT_TAVILY_KEY = 'tvly-1EOg2i-sIfkHNgqr2MtmFB5Z3vXrkhnRBDZ3CVrHTtsqHOp5c';
+// ================================
 
 const GEMINI_MODEL = 'gemini-1.5-flash';
 const GROQ_MODELS = ['llama-3.1-8b-instant', 'llama-3.3-70b-versatile'];
 
-// Concise persona so simple questions ("what is your name?") get short answers.
 const SYSTEM_PERSONA: ChatMessage = {
   id: 'persona',
   role: 'system',
@@ -19,22 +24,19 @@ const SYSTEM_PERSONA: ChatMessage = {
   createdAt: Date.now(),
 };
 
-/** Returns stored API keys from localStorage. */
 export function getStoredKeys() {
-  if (typeof window === 'undefined') return { groq: '', gemini: '', tavily: '' };
+  const ls = typeof window !== 'undefined';
   return {
-    groq: localStorage.getItem('uriel-groq-key') || '',
-    gemini: localStorage.getItem('uriel-gemini-key') || '',
-    tavily: localStorage.getItem('uriel-tavily-key') || '',
+    groq: (ls && localStorage.getItem('uriel-groq-key')) || DEFAULT_GROQ_KEY,
+    gemini: (ls && localStorage.getItem('uriel-gemini-key')) || DEFAULT_GEMINI_KEY,
+    tavily: (ls && localStorage.getItem('uriel-tavily-key')) || DEFAULT_TAVILY_KEY,
   };
 }
 
-/** Checks if we're running in server mode (not applicable for static export). */
 export function isServerMode(): boolean {
   return false;
 }
 
-/** Non-streaming cloud chat completion (for agent workflows). */
 export async function cloudComplete(
   messages: ChatMessage[],
   opts: { signal?: AbortSignal } = {}
@@ -48,12 +50,7 @@ export async function cloudComplete(
       const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groq}` },
-        body: JSON.stringify({
-          model: GROQ_MODELS[0],
-          messages: allMessages,
-          temperature: 0.7,
-          max_tokens: 1024,
-        }),
+        body: JSON.stringify({ model: GROQ_MODELS[0], messages: allMessages, temperature: 0.7, max_tokens: 1024 }),
         signal: opts.signal,
       });
       if (res.ok) {
@@ -61,7 +58,7 @@ export async function cloudComplete(
         return data.choices?.[0]?.message?.content || '';
       }
     } catch {
-      // fall through to Gemini
+      /* fall through to Gemini */
     }
   }
 
@@ -69,19 +66,13 @@ export async function cloudComplete(
     const system = allMessages.find((m) => m.role === 'system')?.content;
     const contents = allMessages
       .filter((m) => m.role !== 'system')
-      .map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content }],
-      }));
+      .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${gemini}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents,
-          ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-        }),
+        body: JSON.stringify({ contents, ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}) }),
         signal: opts.signal,
       }
     );
@@ -99,8 +90,7 @@ export async function streamCloudChat(
   opts: { onToken: (t: string) => void; signal: AbortSignal }
 ): Promise<void> {
   const { groq, gemini } = getStoredKeys();
-  const messages =
-    history[0]?.role === 'system' ? history : [SYSTEM_PERSONA, ...history];
+  const messages = history[0]?.role === 'system' ? history : [SYSTEM_PERSONA, ...history];
 
   if (groq) {
     try {
@@ -115,9 +105,7 @@ export async function streamCloudChat(
     await streamGemini(messages, gemini, opts);
     return;
   }
-  throw new Error(
-    'No cloud key found. Open ⚙️ Settings, paste a free Groq or Gemini key, then Save Keys.'
-  );
+  throw new Error('No cloud key found. Open ⚙️ Settings, paste a free Groq or Gemini key, then Save Keys.');
 }
 
 async function streamGroq(
@@ -159,9 +147,7 @@ async function readOpenAIStream(res: Response, onToken: (t: string) => void) {
       try {
         const tok = JSON.parse(data).choices?.[0]?.delta?.content;
         if (tok) onToken(tok);
-      } catch {
-        /* skip */
-      }
+      } catch { /* skip */ }
     }
   }
 }
@@ -180,10 +166,7 @@ async function streamGemini(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents,
-        ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-      }),
+      body: JSON.stringify({ contents, ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}) }),
       signal: opts.signal,
     }
   );
@@ -204,9 +187,7 @@ async function streamGemini(
       try {
         const txt = JSON.parse(t.slice(5).trim())?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (txt) opts.onToken(txt);
-      } catch {
-        /* skip */
-      }
+      } catch { /* skip */ }
     }
   }
 }
