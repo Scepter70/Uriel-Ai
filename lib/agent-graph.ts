@@ -39,36 +39,16 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
   };
 
   try {
-    const plan = await runAgent(
-      'Planner',
-      AGENT_PROMPTS.Planner,
-      prompt,
-      'Decomposing the request into an execution plan...'
-    );
+    const plan = await runAgent('Planner', AGENT_PROMPTS.Planner, prompt, 'Decomposing the request into an execution plan...');
     if (signal.aborted) return;
 
-    const research = await runAgent(
-      'Researcher',
-      AGENT_PROMPTS.Researcher,
-      `User request:\n${prompt}\n\nPlan:\n${plan}`,
-      'Searching for relevant information...'
-    );
+    const research = await runAgent('Researcher', AGENT_PROMPTS.Researcher, `User request:\n${prompt}\n\nPlan:\n${plan}`, 'Searching for relevant information...');
     if (signal.aborted) return;
 
-    const code = await runAgent(
-      'Coder',
-      AGENT_PROMPTS.Coder,
-      `Plan:\n${plan}\n\nResearch:\n${research}`,
-      'Drafting the solution...'
-    );
+    const code = await runAgent('Coder', AGENT_PROMPTS.Coder, `Plan:\n${plan}\n\nResearch:\n${research}`, 'Drafting the solution...');
     if (signal.aborted) return;
 
-    const review = await runAgent(
-      'Reviewer',
-      AGENT_PROMPTS.Reviewer,
-      `Draft:\n${code}`,
-      'Reviewing for correctness and clarity...'
-    );
+    const review = await runAgent('Reviewer', AGENT_PROMPTS.Reviewer, `Draft:\n${code}`, 'Reviewing for correctness and clarity...');
     if (signal.aborted) return;
 
     const synthesisPrompt = SYNTHESIS_PROMPT
@@ -85,20 +65,16 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
     if (mode === 'cloud') {
       await streamCloudChat(synthesisMessages, { onToken, signal });
     } else {
-      onAgentEvent(
-        makeEvent('Reviewer', 'message', 'Synthesis complete (browser mode).', 'completed')
-      );
+      onAgentEvent(makeEvent('Reviewer', 'message', 'Synthesis complete (browser mode).', 'completed'));
     }
   } catch (err) {
     if (signal.aborted) return;
     const msg = err instanceof Error ? err.message : 'Unknown agent error';
-    onAgentEvent(
-      makeEvent('Reviewer', 'error', msg, 'failed')
-    );
+    onAgentEvent(makeEvent('Reviewer', 'error', msg, 'failed'));
     try {
       await streamCloudChat(history, { onToken, signal });
     } catch {
-      onToken(`\n\n⚠️ Agent workflow failed: ${msg}. Switch to Cloud mode and add a Groq or Gemini key in ⚙️ Settings, then click "Save Keys".`);
+      onToken(`\n\n⚠️ Agent workflow failed: ${msg}.`);
     }
   }
 }
