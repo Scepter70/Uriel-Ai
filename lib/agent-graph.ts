@@ -106,26 +106,18 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
     if (mode === 'cloud') {
       await streamCloudChat(synthesisMessages, { onToken, signal });
     } else {
-      onAgentEvent({
-        id: `synth-${Date.now()}`,
-        agent: 'Synthesizer' as AgentRole,
-        type: 'message',
-        status: 'completed',
-        content: 'Synthesis complete (browser mode).',
-        createdAt: Date.now(),
-      });
+      // Browser mode: emit a completion event using makeEvent (correct shape).
+      onAgentEvent(
+        makeEvent('Synthesizer' as AgentRole, 'message', 'Synthesis complete (browser mode).', 'completed')
+      );
     }
   } catch (err) {
     if (signal.aborted) return;
     const msg = err instanceof Error ? err.message : 'Unknown agent error';
-    onAgentEvent({
-      id: `error-${Date.now()}`,
-      agent: 'Orchestrator' as AgentRole,
-      type: 'error',
-      status: 'failed',
-      content: msg,
-      createdAt: Date.now(),
-    });
+    // Emit the error event using makeEvent (correct shape, no createdAt).
+    onAgentEvent(
+      makeEvent('Orchestrator' as AgentRole, 'error', msg, 'failed')
+    );
     onToken(`\n\n⚠️ Agent workflow failed: ${msg}`);
   }
 }
