@@ -11,11 +11,6 @@ interface AgentWorkflowOptions {
   onAgentEvent: (event: AgentEvent) => void;
 }
 
-/**
- * runAgentWorkflow orchestrates: Planner -> Researcher -> Coder -> Reviewer -> Synthesis.
- * Fully wrapped so it can NEVER throw to React (no black "client-side exception" screen).
- * Only uses the proven `makeEvent` + spread pattern and valid AgentRole values.
- */
 export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void> {
   const { prompt, history, mode, signal, onToken, onAgentEvent } = opts;
 
@@ -90,17 +85,14 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
     if (mode === 'cloud') {
       await streamCloudChat(synthesisMessages, { onToken, signal });
     } else {
-      // Browser mode: emit a completion event using a VALID role via the safe pattern.
       const done = makeEvent('Reviewer', 'message', 'Synthesis complete (browser mode).', 'completed');
       onAgentEvent(done);
     }
   } catch (err) {
     if (signal.aborted) return;
     const msg = err instanceof Error ? err.message : 'Unknown agent error';
-    // Surface error through the SAME safe pattern (no unknown role, no createdAt).
-    const running = makeEvent('Reviewer', 'error', msg, 'failed');
-    onAgentEvent({ ...running, status: 'failed', type: 'error' });
-    // Final fallback so the user always sees something instead of a blank/black screen.
+    const errorEvent = makeEvent('Reviewer', 'error', msg, 'failed');
+    onAgentEvent({ ...errorEvent, status: 'failed', type: 'error' });
     try {
       await streamCloudChat(history, { onToken, signal });
     } catch {
