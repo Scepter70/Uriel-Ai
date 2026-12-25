@@ -1,48 +1,36 @@
-import type { Metadata, Viewport } from 'next';
+import type { Metadata } from 'next';
 import './globals.css';
 
-/**
- * Root layout for the Uriel-AI Platform.
- * Created by Chetachukwu Sixtus Obiorah.
- */
 export const metadata: Metadata = {
-  title: 'Uriel-AI — Generative AI & Multi-Agent Platform',
-  description:
-    'A browser-based Generative AI and Multi-Agent platform featuring dual-engine LLM support (WebGPU + Cloud), client-side RAG, persistent chat history, and live agent orchestration.',
-  keywords: [
-    'Generative AI',
-    'Multi-Agent',
-    'WebLLM',
-    'WebGPU',
-    'RAG',
-    'OpenRouter',
-    'Groq',
-    'Next.js',
-    'Uriel-AI',
-  ],
-  authors: [{ name: 'Chetachukwu Sixtus Obiorah' }],
-  creator: 'Chetachukwu Sixtus Obiorah',
-  openGraph: {
-    title: 'Uriel-AI — Generative AI & Multi-Agent Platform',
-    description:
-      'Run heavy AI agent workflows locally in the browser or via the cloud. Created by Chetachukwu Sixtus Obiorah.',
-    type: 'website',
+  title: 'Uriel-AI | Advanced Multi-Agent Platform',
+  description: 'Generative AI with web research, code execution, and multi-agent workflows.',
+  manifest: '/Uriel-Ai/manifest.json',
+  themeColor: '#7c3aed',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'Uriel-AI',
   },
 };
 
-export const viewport: Viewport = {
-  width: 'device-width',
-  initialScale: 1,
-  maximumScale: 1,
-  themeColor: '#0a0a0f',
-};
-
-export default function RootLayout({
-  children,
-}: Readonly<{ children: React.ReactNode }>) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className="min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)]">
+    <html lang="en" className="dark">
+      <head>
+        <link rel="manifest" href="/Uriel-Ai/manifest.json" />
+        <meta name="theme-color" content="#7c3aed" />
+        <link rel="apple-touch-icon" href="https://em-content.zobj.net/source/twitter/376/robot_1f916.png" />
+        <script>
+          {`
+            if ('serviceWorker' in navigator) {
+              window.addEventListener('load', () => {
+                navigator.serviceWorker.register('/Uriel-Ai/sw.js').catch((err) => console.log('SW registration failed', err));
+              });
+            }
+          `}
+        </script>
+      </head>
+      <body className="bg-[#0a0a0a] text-white antialiased min-h-screen flex flex-col">
         {children}
       </body>
     </html>
