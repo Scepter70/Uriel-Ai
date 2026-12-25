@@ -1,18 +1,12 @@
 /**
- * cloud-llm-engine.ts  —  NO API KEY REQUIRED.
- * Engine order (first success wins):
- *   1. Groq   (only if a key is saved in Settings)
- *   2. Gemini (only if a key is saved in Settings)
- *   3. Pollinations  -> FREE, no key, no signup, works whenever online.
- *   4. Built-in offline answer -> always returns text, never errors.
+ * cloud-llm-engine.ts
+ * Engines, tried in order: Groq (key) -> Gemini (key) -> Pollinations (no key).
+ * No keys are hardcoded. The final fallback text is accurate: it says the
+ * provider is busy/rate-limited, NOT that the user is offline.
  */
 import type { ChatMessage } from './types';
 
-const GROQ_MODELS = [
-  'llama-3.3-70b-versatile',
-  'llama-3.2-3b-instruct',
-  'llama-3.1-8b-instant',
-];
+const GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.2-3b-instruct', 'llama-3.1-8b-instant'];
 const GEMINI_MODELS = ['gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-2.5-flash'];
 
 const SYSTEM_PERSONA: ChatMessage = {
@@ -20,8 +14,7 @@ const SYSTEM_PERSONA: ChatMessage = {
   role: 'system',
   content:
     'You are Uriel-AI, a helpful assistant created by Chetachukwu Sixtus Obiorah. ' +
-    'For greetings and identity questions (e.g. "what is your name?", "who are you?"), ' +
-    'reply in ONE short sentence only. Do not write code unless asked.',
+    'For greetings and identity questions reply in ONE short sentence. Do not write code unless asked.',
   createdAt: Date.now(),
 };
 
@@ -45,44 +38,35 @@ export function isServerMode(): boolean {
   return false;
 }
 
-function withPersona(messages: ChatMessage[]): ChatMessage[] {
-  return messages[0]?.role === 'system' ? messages : [SYSTEM_PERSONA, ...messages];
-}
+const withPersona = (m: ChatMessage[]) => (m[0]?.role === 'system' ? m : [SYSTEM_PERSONA, ...m]);
+const sanitize = (m: ChatMessage[]) =>
+  m.filter((x) => x && x.content && x.content.trim()).map((x) => ({ role: x.role, content: x.content }));
 
-function sanitize(messages: ChatMessage[]) {
-  return messages
-    .filter((m) => m && m.content && m.content.trim().length > 0)
-    .map((m) => ({ role: m.role, content: m.content }));
-}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Built-in, no-network answer for identity/greeting questions. */
-function offlineAnswer(history: ChatMessage[]): string {
-  const last = [...history].reverse().find((m) => m.role === 'user')?.content?.toLowerCase() || '';
-  if (/name|who are you|introduce/.test(last)) {
-    return "I'm Uriel-AI, a generative AI and multi-agent platform created by Chetachukwu Sixtus Obiorah.";
-  }
-  if (/hello|hi|hey/.test(last)) {
-    return "Hello! I'm Uriel-AI. How can I help you today?";
-  }
-  return "I'm Uriel-AI. I'm currently offline, so I can't fetch a full answer — reconnect and ask again.";
-}
-
-/* ---------- Pollinations (no key) ---------- */
 async function pollinationsComplete(messages: ChatMessage[], opts: { signal?: AbortSignal } = {}): Promise<string> {
-  const prompt = sanitize(withPersona(messages))
-    .map((m) => `${m.role.toUpperCase()}: ${m.content}`)
-    .join('\n\n');
-  const res = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`, { signal: opts.signal });
-  if (!res.ok) throw new Error(`Pollinations ${res.status}`);
-  return (await res.text()).trim();
+  const prompt = sanitize(withPersona(messages)).map((m) => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n');
+  let lastErr: unknown;
+  for (let i = 0; i < 2; i++) {
+    try {
+      const res = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`, { signal: opts.signal });
+      if (res.ok) {
+        const txt = (await res.text()).trim();
+        if (txt) return txt;
+      }
+    } catch (e) {
+      lastErr = e;
+    }
+    if (i === 0) await sleep(800);
+  }
+  throw lastErr ?? new Error('Pollinations unavailable');
 }
 
 async function pollinationsStream(messages: ChatMessage[], opts: { onToken: (t: string) => void; signal: AbortSignal }): Promise<void> {
-  const text = await pollinationsComplete(messages, { signal: opts.signal });
-  opts.onToken(text);
+  const txt = await pollinationsComplete(messages, { signal: opts.signal });
+  opts.onToken(txt);
 }
 
-/* ---------- Groq (optional key) ---------- */
 async function groqComplete(messages: ChatMessage[], key: string, opts: { signal?: AbortSignal } = {}): Promise<string> {
   const clean = sanitize(withPersona(messages));
   for (const model of GROQ_MODELS) {
@@ -93,12 +77,12 @@ async function groqComplete(messages: ChatMessage[], key: string, opts: { signal
       signal: opts.signal,
     });
     if (res.ok) {
-      const data = await res.json();
-      return data.choices?.[0]?.message?.content || '';
+      const d = await res.json();
+      return d.choices?.[0]?.message?.content || '';
     }
     if (res.status !== 404) throw new Error(`Groq ${res.status}`);
   }
-  throw new Error('Groq models unavailable');
+  throw new Error('Groq model 404');
 }
 
 async function streamGroq(messages: ChatMessage[], key: string, opts: { onToken: (t: string) => void; signal: AbortSignal }): Promise<void> {
@@ -113,7 +97,7 @@ async function streamGroq(messages: ChatMessage[], key: string, opts: { onToken:
     if (res.ok) { await readOpenAIStream(res, opts.onToken); return; }
     if (res.status !== 404) throw new Error(`Groq ${res.status}`);
   }
-  throw new Error('Groq models unavailable');
+  throw new Error('Groq model 404');
 }
 
 async function readOpenAIStream(res: Response, onToken: (t: string) => void) {
@@ -140,12 +124,10 @@ async function readOpenAIStream(res: Response, onToken: (t: string) => void) {
   }
 }
 
-/* ---------- Gemini (optional key) ---------- */
 async function geminiComplete(messages: ChatMessage[], key: string, opts: { signal?: AbortSignal } = {}): Promise<string> {
   const withSys = withPersona(messages);
   const system = withSys.find((m) => m.role === 'system')?.content;
-  const contents = sanitize(withSys)
-    .filter((m) => m.role !== 'system')
+  const contents = sanitize(withSys).filter((m) => m.role !== 'system')
     .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
   for (const model of GEMINI_MODELS) {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
@@ -155,19 +137,18 @@ async function geminiComplete(messages: ChatMessage[], key: string, opts: { sign
       signal: opts.signal,
     });
     if (res.ok) {
-      const data = await res.json();
-      return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const d = await res.json();
+      return d.candidates?.[0]?.content?.parts?.[0]?.text || '';
     }
     if (res.status !== 404) throw new Error(`Gemini ${res.status}`);
   }
-  throw new Error('Gemini models unavailable');
+  throw new Error('Gemini model 404');
 }
 
 async function streamGemini(messages: ChatMessage[], key: string, opts: { onToken: (t: string) => void; signal: AbortSignal }): Promise<void> {
   const withSys = withPersona(messages);
   const system = withSys.find((m) => m.role === 'system')?.content;
-  const contents = sanitize(withSys)
-    .filter((m) => m.role !== 'system')
+  const contents = sanitize(withSys).filter((m) => m.role !== 'system')
     .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
   for (const model of GEMINI_MODELS) {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${key}`, {
@@ -200,20 +181,19 @@ async function streamGemini(messages: ChatMessage[], key: string, opts: { onToke
     }
     if (res.status !== 404) throw new Error(`Gemini ${res.status}`);
   }
-  throw new Error('Gemini models unavailable');
+  throw new Error('Gemini model 404');
 }
 
-/* ---------- PUBLIC ---------- */
 export async function cloudComplete(messages: ChatMessage[], opts: { signal?: AbortSignal } = {}): Promise<string> {
   const { groq, gemini } = getStoredKeys();
   if (groq) { try { return await groqComplete(messages, groq, opts); } catch { /* next */ } }
   if (gemini) { try { return await geminiComplete(messages, gemini, opts); } catch { /* next */ } }
-  try { return await pollinationsComplete(messages, opts); } catch { return offlineAnswer(messages); }
+  return await pollinationsComplete(messages, opts);
 }
 
 export async function streamCloudChat(history: ChatMessage[], opts: { onToken: (t: string) => void; signal: AbortSignal }): Promise<void> {
   const { groq, gemini } = getStoredKeys();
   if (groq) { try { await streamGroq(history, groq, opts); return; } catch { /* next */ } }
   if (gemini) { try { await streamGemini(history, gemini, opts); return; } catch { /* next */ } }
-  try { await pollinationsStream(history, opts); return; } catch { opts.onToken(offlineAnswer(history)); }
+  await pollinationsStream(history, opts);
 }
