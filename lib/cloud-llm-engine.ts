@@ -1,7 +1,7 @@
 /**
  * cloud-llm-engine.ts
  * FREE, no-card providers only: Groq (primary) + Google Gemini (backup).
- * Keys embedded as defaults so the app works on any device without saving.
+ * OpenRouter removed. Keys embedded as defaults so the app works on any device.
  * NOTE: repo is public — rotate these keys in the Groq/Gemini dashboards later.
  */
 import type { ChatMessage } from './types';
