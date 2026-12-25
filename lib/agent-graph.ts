@@ -1,5 +1,5 @@
 import { AGENT_PROMPTS, SYNTHESIS_PROMPT, makeEvent } from './agent-prompts';
-import { cloudComplete, getStoredKeys, isServerMode, streamCloudChat } from './cloud-llm-engine';
+import { cloudComplete, streamCloudChat } from './cloud-llm-engine';
 import type { AgentEvent, AgentRole, ChatMessage } from './types';
 
 interface AgentWorkflowOptions {
@@ -11,6 +11,11 @@ interface AgentWorkflowOptions {
   onAgentEvent: (event: AgentEvent) => void;
 }
 
+/**
+ * runAgentWorkflow orchestrates: Planner -> Researcher -> Coder -> Reviewer -> Synthesis.
+ * Fully wrapped so it can NEVER throw to React (no black "client-side exception" screen).
+ * Only uses the proven `makeEvent` + spread pattern and valid AgentRole values.
+ */
 export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void> {
   const { prompt, history, mode, signal, onToken, onAgentEvent } = opts;
 
@@ -85,20 +90,21 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
     if (mode === 'cloud') {
       await streamCloudChat(synthesisMessages, { onToken, signal });
     } else {
-      onAgentEvent(
-        makeEvent('Synthesizer' as AgentRole, 'message', 'Synthesis complete (browser mode).', 'completed')
-      );
+      // Browser mode: emit a completion event using a VALID role via the safe pattern.
+      const done = makeEvent('Reviewer', 'message', 'Synthesis complete (browser mode).', 'completed');
+      onAgentEvent(done);
     }
   } catch (err) {
     if (signal.aborted) return;
     const msg = err instanceof Error ? err.message : 'Unknown agent error';
-    onAgentEvent(
-      makeEvent('Orchestrator' as AgentRole, 'error', msg, 'failed')
-    );
+    // Surface error through the SAME safe pattern (no unknown role, no createdAt).
+    const running = makeEvent('Reviewer', 'error', msg, 'failed');
+    onAgentEvent({ ...running, status: 'failed', type: 'error' });
+    // Final fallback so the user always sees something instead of a blank/black screen.
     try {
       await streamCloudChat(history, { onToken, signal });
     } catch {
-      onToken(`\n\n⚠️ Agent workflow failed (${msg}). Switch to Cloud mode and add a Groq/Gemini key in Settings.`);
+      onToken(`\n\n⚠️ Agent workflow failed: ${msg}. Switch to Cloud mode and add a Groq or Gemini key in ⚙️ Settings, then click "Save Keys".`);
     }
   }
 }
