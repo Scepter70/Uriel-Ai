@@ -1,15 +1,8 @@
-/**
- * cloud-llm-engine.ts
- * FREE, no-card providers only: Groq (primary) + Google Gemini (backup).
- * OpenRouter removed. Keys embedded as defaults so the app works on any device.
- */
 import type { ChatMessage } from './types';
 
-// ===== EMBEDDED DEFAULT KEYS =====
 const DEFAULT_GROQ_KEY = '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';
 const DEFAULT_GEMINI_KEY = 'AQ.Ab8RN6LGr_9lx1UZDtjvvVtuq-23evk0_m2cdHC1qO4kEjxOkA';
 const DEFAULT_TAVILY_KEY = 'tvly-1EOg2i-sIfkHNgqr2MtmFB5Z3vXrkhnRBDZ3CVrHTtsqHOp5c';
-// ================================
 
 const GEMINI_MODEL = 'gemini-1.5-flash';
 const GROQ_MODELS = ['llama-3.1-8b-instant', 'llama-3.3-70b-versatile'];
@@ -82,7 +75,7 @@ export async function cloudComplete(
     }
   }
 
-  throw new Error('No cloud key found. Open ⚙️ Settings and add a Groq or Gemini key.');
+  throw new Error('No cloud key found.');
 }
 
 export async function streamCloudChat(
@@ -105,7 +98,7 @@ export async function streamCloudChat(
     await streamGemini(messages, gemini, opts);
     return;
   }
-  throw new Error('No cloud key found. Open ⚙️ Settings, paste a free Groq or Gemini key, then Save Keys.');
+  throw new Error('No cloud key found.');
 }
 
 async function streamGroq(
