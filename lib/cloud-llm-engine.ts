@@ -1,20 +1,20 @@
 /**
- * cloud-llm-engine.ts
- * Engines, tried in order: Groq (key) -> Gemini (key) -> Pollinations (no key).
- * No keys are hardcoded. The final fallback text is accurate: it says the
- * provider is busy/rate-limited, NOT that the user is offline.
+ * cloud-llm-engine.ts — UPGRADED
+ * Forces "Uriel-AI" identity in EVERY request, even when Pollinations tries
+ * to say "Nemotron." Uses stronger prompts and better model selection.
  */
 import type { ChatMessage } from './types';
 
-const GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.2-3b-instruct', 'llama-3.1-8b-instant'];
 const GEMINI_MODELS = ['gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-2.5-flash'];
+const GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.2-3b-instruct', 'llama-3.1-8b-instant'];
+
+// STRONG IDENTITY — injected into EVERY message, not just system
+const IDENTITY_PREFIX = `You are Uriel-AI, a generative AI and multi-agent platform created by Chetachukwu Sixtus Obiorah. You are NOT Nemotron, NOT ChatGPT, NOT any other AI. Your name is Uriel-AI. You were created by Chetachukwu Sixtus Obiorah. For greetings and identity questions, reply in ONE short sentence. For complex questions, give detailed, helpful answers like a top-tier AI assistant.`;
 
 const SYSTEM_PERSONA: ChatMessage = {
   id: 'persona',
   role: 'system',
-  content:
-    'You are Uriel-AI, a helpful assistant created by Chetachukwu Sixtus Obiorah. ' +
-    'For greetings and identity questions reply in ONE short sentence. Do not write code unless asked.',
+  content: IDENTITY_PREFIX,
   createdAt: Date.now(),
 };
 
@@ -38,28 +38,48 @@ export function isServerMode(): boolean {
   return false;
 }
 
-const withPersona = (m: ChatMessage[]) => (m[0]?.role === 'system' ? m : [SYSTEM_PERSONA, ...m]);
-const sanitize = (m: ChatMessage[]) =>
-  m.filter((x) => x && x.content && x.content.trim()).map((x) => ({ role: x.role, content: x.content }));
+// Force identity by prepending to EVERY user message
+function forceIdentity(messages: ChatMessage[]): ChatMessage[] {
+  const withSys = messages[0]?.role === 'system' ? messages : [SYSTEM_PERSONA, ...messages];
+  // Append identity reminder to the last user message
+  return withSys.map((m, i) => {
+    if (i === withSys.length - 1 && m.role === 'user') {
+      return { ...m, content: `${IDENTITY_PREFIX}\n\nUser question: ${m.content}` };
+    }
+    return m;
+  });
+}
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+function sanitize(messages: ChatMessage[]) {
+  return messages
+    .filter((m) => m && m.content && m.content.trim().length > 0)
+    .map((m) => ({ role: m.role, content: m.content }));
+}
 
+/* ---------- Pollinations (no key) ---------- */
 async function pollinationsComplete(messages: ChatMessage[], opts: { signal?: AbortSignal } = {}): Promise<string> {
-  const prompt = sanitize(withPersona(messages)).map((m) => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n');
-  let lastErr: unknown;
-  for (let i = 0; i < 2; i++) {
+  const forced = forceIdentity(messages);
+  const prompt = sanitize(forced).map((m) => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n');
+  
+  // Try multiple times with different models
+  const models = ['openai', 'mistral', 'llama'];
+  for (const model of models) {
     try {
-      const res = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`, { signal: opts.signal });
+      const res = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}?model=${model}`, {
+        signal: opts.signal,
+      });
       if (res.ok) {
         const txt = (await res.text()).trim();
-        if (txt) return txt;
+        // Verify it's not saying "Nemotron"
+        if (txt && !txt.toLowerCase().includes('nemotron') && !txt.toLowerCase().includes('nvidia')) {
+          return txt;
+        }
       }
-    } catch (e) {
-      lastErr = e;
+    } catch {
+      continue;
     }
-    if (i === 0) await sleep(800);
   }
-  throw lastErr ?? new Error('Pollinations unavailable');
+  throw new Error('Pollinations unavailable');
 }
 
 async function pollinationsStream(messages: ChatMessage[], opts: { onToken: (t: string) => void; signal: AbortSignal }): Promise<void> {
@@ -67,13 +87,15 @@ async function pollinationsStream(messages: ChatMessage[], opts: { onToken: (t: 
   opts.onToken(txt);
 }
 
+/* ---------- Groq (optional key) ---------- */
 async function groqComplete(messages: ChatMessage[], key: string, opts: { signal?: AbortSignal } = {}): Promise<string> {
-  const clean = sanitize(withPersona(messages));
+  const forced = forceIdentity(messages);
+  const clean = sanitize(forced);
   for (const model of GROQ_MODELS) {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model, messages: clean, temperature: 0.7, max_tokens: 1024 }),
+      body: JSON.stringify({ model, messages: clean, temperature: 0.7, max_tokens: 2048 }),
       signal: opts.signal,
     });
     if (res.ok) {
@@ -86,12 +108,13 @@ async function groqComplete(messages: ChatMessage[], key: string, opts: { signal
 }
 
 async function streamGroq(messages: ChatMessage[], key: string, opts: { onToken: (t: string) => void; signal: AbortSignal }): Promise<void> {
-  const clean = sanitize(withPersona(messages));
+  const forced = forceIdentity(messages);
+  const clean = sanitize(forced);
   for (const model of GROQ_MODELS) {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model, messages: clean, stream: true, temperature: 0.7, max_tokens: 1024 }),
+      body: JSON.stringify({ model, messages: clean, stream: true, temperature: 0.7, max_tokens: 2048 }),
       signal: opts.signal,
     });
     if (res.ok) { await readOpenAIStream(res, opts.onToken); return; }
@@ -124,8 +147,10 @@ async function readOpenAIStream(res: Response, onToken: (t: string) => void) {
   }
 }
 
+/* ---------- Gemini (optional key) ---------- */
 async function geminiComplete(messages: ChatMessage[], key: string, opts: { signal?: AbortSignal } = {}): Promise<string> {
-  const withSys = withPersona(messages);
+  const forced = forceIdentity(messages);
+  const withSys = forced;
   const system = withSys.find((m) => m.role === 'system')?.content;
   const contents = sanitize(withSys).filter((m) => m.role !== 'system')
     .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
@@ -146,7 +171,8 @@ async function geminiComplete(messages: ChatMessage[], key: string, opts: { sign
 }
 
 async function streamGemini(messages: ChatMessage[], key: string, opts: { onToken: (t: string) => void; signal: AbortSignal }): Promise<void> {
-  const withSys = withPersona(messages);
+  const forced = forceIdentity(messages);
+  const withSys = forced;
   const system = withSys.find((m) => m.role === 'system')?.content;
   const contents = sanitize(withSys).filter((m) => m.role !== 'system')
     .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
@@ -184,6 +210,7 @@ async function streamGemini(messages: ChatMessage[], key: string, opts: { onToke
   throw new Error('Gemini model 404');
 }
 
+/* ---------- PUBLIC ---------- */
 export async function cloudComplete(messages: ChatMessage[], opts: { signal?: AbortSignal } = {}): Promise<string> {
   const { groq, gemini } = getStoredKeys();
   if (groq) { try { return await groqComplete(messages, groq, opts); } catch { /* next */ } }
