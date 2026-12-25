@@ -54,7 +54,7 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
     // 1. PLANNER — decompose the user's request into a plan.
     const plan = await runAgent(
       'Planner',
-      AGENT_PROMPTS.planner,
+      AGENT_PROMPTS.Planner,
       prompt,
       'Decomposing the request into an execution plan...'
     );
@@ -64,7 +64,7 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
     // 2. RESEARCHER — gather relevant context / snippets.
     const research = await runAgent(
       'Researcher',
-      AGENT_PROMPTS.researcher,
+      AGENT_PROMPTS.Researcher,
       `User request:\n${prompt}\n\nPlan:\n${plan}`,
       'Searching for relevant information...'
     );
@@ -74,7 +74,7 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
     // 3. CODER — produce a concrete answer or code.
     const code = await runAgent(
       'Coder',
-      AGENT_PROMPTS.coder,
+      AGENT_PROMPTS.Coder,
       `Plan:\n${plan}\n\nResearch:\n${research}`,
       'Drafting the solution...'
     );
@@ -84,7 +84,7 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
     // 4. REVIEWER — critique and refine.
     const review = await runAgent(
       'Reviewer',
-      AGENT_PROMPTS.reviewer,
+      AGENT_PROMPTS.Reviewer,
       `Draft:\n${code}`,
       'Reviewing for correctness and clarity...'
     );
@@ -108,7 +108,7 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
     } else {
       onAgentEvent({
         id: `synth-${Date.now()}`,
-        agent: 'Synthesizer',
+        agent: 'Synthesizer' as AgentRole,
         type: 'message',
         status: 'completed',
         content: 'Synthesis complete (browser mode).',
@@ -120,7 +120,7 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
     const msg = err instanceof Error ? err.message : 'Unknown agent error';
     onAgentEvent({
       id: `error-${Date.now()}`,
-      agent: 'Orchestrator',
+      agent: 'Orchestrator' as AgentRole,
       type: 'error',
       status: 'failed',
       content: msg,
