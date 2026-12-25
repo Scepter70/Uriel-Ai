@@ -1,6 +1,6 @@
 import { AGENT_PROMPTS, SYNTHESIS_PROMPT, makeEvent } from './agent-prompts';
 import { cloudComplete, getStoredKeys, isServerMode, streamCloudChat } from './cloud-llm-engine';
-import type { AgentEvent, ChatMessage, SendOptions } from './types';
+import type { AgentEvent, AgentRole, ChatMessage, SendOptions } from './types';
 
 interface SearchResult {
   query: string;
@@ -27,14 +27,13 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
 
   // Helper: run a single agent step using the cloud LLM.
   const runAgent = async (
-    agent: string,
+    agent: AgentRole,
     system: string,
     user: string,
     thinking: string
   ): Promise<string> => {
     const running = makeEvent(agent, 'thinking', thinking, 'running');
     onAgentEvent(running);
-    // FIX: pass { signal } as an options object, not signal directly.
     const text = await cloudComplete(
       [
         { id: 'sys', role: 'system', content: system, createdAt: Date.now() },
@@ -104,15 +103,9 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
       { id: 'synth-sys', role: 'system', content: synthesisPrompt, createdAt: Date.now() },
     ];
 
-    // Stream the final synthesis token-by-token to the UI.
     if (mode === 'cloud') {
-      await streamCloudChat(synthesisMessages, {
-        onToken,
-        signal,
-      });
+      await streamCloudChat(synthesisMessages, { onToken, signal });
     } else {
-      // In browser mode, fall back to the local engine via the caller.
-      // The caller handles this branch; we just emit a final event.
       onAgentEvent({
         id: `synth-${Date.now()}`,
         agent: 'Synthesizer',
