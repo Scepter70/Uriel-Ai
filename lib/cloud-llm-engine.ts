@@ -1,3 +1,9 @@
+/**
+ * cloud-llm-engine.ts
+ * FREE, no-card providers only: Groq (primary) + Google Gemini (backup).
+ * Keys embedded as defaults so the app works on any device without saving.
+ * NOTE: repo is public — rotate these keys in the Groq/Gemini dashboards later.
+ */
 import type { ChatMessage } from './types';
 
 const DEFAULT_GROQ_KEY = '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';
