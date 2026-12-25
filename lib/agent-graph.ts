@@ -11,18 +11,9 @@ interface AgentWorkflowOptions {
   onAgentEvent: (event: AgentEvent) => void;
 }
 
-/**
- * runAgentWorkflow orchestrates a multi-agent pipeline:
- *   Planner -> Researcher -> Coder -> Reviewer -> Synthesis
- *
- * It is intentionally crash-proof: any failure inside the pipeline is caught
- * and the workflow falls back to a normal streamed answer, so toggling Agents
- * ON can never produce a blank/black "client-side exception" screen.
- */
 export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void> {
   const { prompt, history, mode, signal, onToken, onAgentEvent } = opts;
 
-  // One runAgent step. `agent` is typed loosely so it always satisfies makeEvent.
   const runAgent = async (
     agent: AgentRole,
     system: string,
@@ -101,13 +92,9 @@ export async function runAgentWorkflow(opts: AgentWorkflowOptions): Promise<void
   } catch (err) {
     if (signal.aborted) return;
     const msg = err instanceof Error ? err.message : 'Unknown agent error';
-
-    // Surface the failure as an event (never a thrown exception).
     onAgentEvent(
       makeEvent('Orchestrator' as AgentRole, 'error', msg, 'failed')
     );
-
-    // Crash-proof fallback: try to still give the user a normal answer.
     try {
       await streamCloudChat(history, { onToken, signal });
     } catch {
