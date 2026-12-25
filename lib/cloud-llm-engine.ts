@@ -1,15 +1,18 @@
 /**
  * cloud-llm-engine.ts
- * FREE, no-card providers: Groq (primary) + Google Gemini (backup).
- * Keys come from ⚙️ Settings → Save Keys (localStorage).
- * IMPORTANT: messages are sanitized to { role, content } before sending to
- * Groq, because Groq returns HTTP 400 if message objects contain extra
- * fields such as id / createdAt.
+ * THREE engines, tried in order, so the app ALWAYS answers when online:
+ *   1. Pollinations  -> 100% free, NO API KEY, NO signup. Works out of the box.
+ *   2. Groq          -> free key (optional, faster).
+ *   3. Google Gemini -> free key (optional, backup).
+ *
+ * If no keys are saved, Pollinations handles everything. You never have to
+ * "Save Keys" for the app to work. Messages are sanitized to { role, content }
+ * because Groq returns 400 on extra fields.
  */
 import type { ChatMessage } from './types';
 
-const GEMINI_MODEL = 'gemini-1.5-flash';
-const GROQ_MODELS = ['llama-3.1-8b-instant', 'llama-3.3-70b-versatile'];
+const GEMINI_MODELS = ['gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-2.5-flash'];
+const GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.2-3b-instruct', 'llama-3.1-8b-instant'];
 
 const SYSTEM_PERSONA: ChatMessage = {
   id: 'persona',
@@ -21,7 +24,6 @@ const SYSTEM_PERSONA: ChatMessage = {
   createdAt: Date.now(),
 };
 
-/** Reads keys from localStorage, checking several possible names. */
 export function getStoredKeys() {
   if (typeof window === 'undefined') return { groq: '', gemini: '', tavily: '' };
   const pick = (...names: string[]) => {
@@ -42,91 +44,86 @@ export function isServerMode(): boolean {
   return false;
 }
 
-/** Strip messages to exactly { role, content } — required by Groq. */
+/** Flatten history into one text block for the no-key GET endpoint. */
+function flatten(messages: ChatMessage[]): string {
+  return messages
+    .filter((m) => m.content && m.content.trim())
+    .map((m) => `${m.role.toUpperCase()}: ${m.content}`)
+    .join('\n\n');
+}
+
+function withPersona(messages: ChatMessage[]): ChatMessage[] {
+  return messages[0]?.role === 'system' ? messages : [SYSTEM_PERSONA, ...messages];
+}
+
 function sanitize(messages: ChatMessage[]) {
   return messages
     .filter((m) => m && m.content && m.content.trim().length > 0)
     .map((m) => ({ role: m.role, content: m.content }));
 }
 
-/** Non-streaming completion (used by the agent pipeline). */
-export async function cloudComplete(
+/* ---------------- POLLINATIONS (no key) ---------------- */
+
+async function pollinationsComplete(
   messages: ChatMessage[],
   opts: { signal?: AbortSignal } = {}
 ): Promise<string> {
-  const { groq, gemini } = getStoredKeys();
-  if (!groq && !gemini) {
-    throw new Error('No API key saved. Open ⚙️ Settings, paste your Groq or Gemini key, and click "Save Keys".');
-  }
-  const withPersona = messages[0]?.role === 'system' ? messages : [SYSTEM_PERSONA, ...messages];
-  const clean = sanitize(withPersona);
+  const prompt = flatten(withPersona(messages));
+  const res = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`, {
+    signal: opts.signal,
+  });
+  if (!res.ok) throw new Error(`Pollinations error ${res.status}`);
+  return (await res.text()).trim();
+}
 
-  if (groq) {
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+async function pollinationsStream(
+  messages: ChatMessage[],
+  opts: { onToken: (t: string) => void; signal: AbortSignal }
+): Promise<void> {
+  // Try OpenAI-compatible streaming first.
+  try {
+    const clean = sanitize(withPersona(messages));
+    const res = await fetch('https://text.pollinations.ai/openai', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groq}` },
-      body: JSON.stringify({ model: GROQ_MODELS[0], messages: clean, temperature: 0.7, max_tokens: 1024 }),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'openai', messages: clean, stream: true }),
       signal: opts.signal,
     });
+    if (res.ok && res.body) {
+      await readOpenAIStream(res, opts.onToken);
+      return;
+    }
+  } catch {
+    /* fall through to simple GET */
+  }
+  // Simple no-stream fallback: one shot.
+  const text = await pollinationsComplete(messages, { signal: opts.signal });
+  opts.onToken(text);
+}
+
+/* ---------------- GROQ ---------------- */
+
+async function groqComplete(
+  messages: ChatMessage[],
+  key: string,
+  opts: { signal?: AbortSignal } = {}
+): Promise<string> {
+  const clean = sanitize(withPersona(messages));
+  for (const model of GROQ_MODELS) {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ model, messages: clean, temperature: 0.7, max_tokens: 1024 }),
+      signal: opts.signal,
+    });
+    if (res.status === 404) continue; // model gone, try next
     if (res.ok) {
       const data = await res.json();
       return data.choices?.[0]?.message?.content || '';
     }
-    const body = await res.text().catch(() => '');
-    if (res.status === 401) throw new Error('Groq key rejected (401) — paste a fresh key in Settings and Save Keys.');
-    throw new Error(`Groq error ${res.status}: ${body.slice(0, 120)}`);
+    throw new Error(`Groq error ${res.status}`);
   }
-
-  if (gemini) {
-    const system = withPersona.find((m) => m.role === 'system')?.content;
-    const contents = clean
-      .filter((m) => m.role !== 'system')
-      .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${gemini}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents, ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}) }),
-        signal: opts.signal,
-      }
-    );
-    if (res.ok) {
-      const data = await res.json();
-      return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    }
-    throw new Error(`Gemini error ${res.status}`);
-  }
-
-  throw new Error('No API key saved.');
-}
-
-/** Streaming chat (normal messages). */
-export async function streamCloudChat(
-  history: ChatMessage[],
-  opts: { onToken: (t: string) => void; signal: AbortSignal }
-): Promise<void> {
-  const { groq, gemini } = getStoredKeys();
-  if (!groq && !gemini) {
-    throw new Error('No API key saved. Open ⚙️ Settings, paste your Groq or Gemini key, and click "Save Keys".');
-  }
-  const withPersona = history[0]?.role === 'system' ? history : [SYSTEM_PERSONA, ...history];
-  const clean = sanitize(withPersona);
-
-  if (groq) {
-    try {
-      await streamGroq(clean, groq, opts);
-      return;
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (!msg.includes('404')) throw e;
-    }
-  }
-  if (gemini) {
-    await streamGemini(clean, gemini, opts);
-    return;
-  }
-  throw new Error('No API key saved.');
+  throw new Error('Groq model 404');
 }
 
 async function streamGroq(
@@ -142,15 +139,11 @@ async function streamGroq(
       signal: opts.signal,
     });
     if (res.status === 404) continue;
-    if (res.status === 401) throw new Error('Groq key rejected (401) — paste a fresh key in Settings and Save Keys.');
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      throw new Error(`Groq error ${res.status}: ${body.slice(0, 120)}`);
-    }
+    if (!res.ok) throw new Error(`Groq error ${res.status}`);
     await readOpenAIStream(res, opts.onToken);
     return;
   }
-  throw new Error('Groq error 404 (model not found)');
+  throw new Error('Groq model 404');
 }
 
 async function readOpenAIStream(res: Response, onToken: (t: string) => void) {
@@ -177,42 +170,122 @@ async function readOpenAIStream(res: Response, onToken: (t: string) => void) {
   }
 }
 
+/* ---------------- GEMINI ---------------- */
+
+async function geminiComplete(
+  messages: ChatMessage[],
+  key: string,
+  opts: { signal?: AbortSignal } = {}
+): Promise<string> {
+  const withSys = withPersona(messages);
+  const system = withSys.find((m) => m.role === 'system')?.content;
+  const contents = sanitize(withSys)
+    .filter((m) => m.role !== 'system')
+    .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+  for (const model of GEMINI_MODELS) {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents, ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}) }),
+        signal: opts.signal,
+      }
+    );
+    if (res.status === 404) continue;
+    if (res.ok) {
+      const data = await res.json();
+      return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    }
+    throw new Error(`Gemini error ${res.status}`);
+  }
+  throw new Error('Gemini model 404');
+}
+
 async function streamGemini(
   clean: { role: string; content: string }[],
   key: string,
   opts: { onToken: (t: string) => void; signal: AbortSignal }
 ) {
-  const system = clean.find((m) => m.role === 'system')?.content;
   const contents = clean
     .filter((m) => m.role !== 'system')
     .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:streamGenerateContent?alt=sse&key=${key}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents, ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}) }),
-      signal: opts.signal,
+  const system = clean.find((m) => m.role === 'system')?.content;
+  for (const model of GEMINI_MODELS) {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${key}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents, ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}) }),
+        signal: opts.signal,
+      }
+    );
+    if (res.status === 404) continue;
+    if (!res.ok) throw new Error(`Gemini error ${res.status}`);
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error('No stream');
+    const dec = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() || '';
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t.startsWith('data:')) continue;
+        try {
+          const txt = JSON.parse(t.slice(5).trim())?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (txt) opts.onToken(txt);
+        } catch { /* skip */ }
+      }
     }
-  );
-  if (!res.ok) throw new Error(`Gemini error ${res.status}`);
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error('No stream');
-  const dec = new TextDecoder();
-  let buf = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    const lines = buf.split('\n');
-    buf = lines.pop() || '';
-    for (const line of lines) {
-      const t = line.trim();
-      if (!t.startsWith('data:')) continue;
-      try {
-        const txt = JSON.parse(t.slice(5).trim())?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (txt) opts.onToken(txt);
-      } catch { /* skip */ }
-    }
+    return;
   }
+  throw new Error('Gemini model 404');
+}
+
+/* ---------------- PUBLIC API ---------------- */
+
+export async function cloudComplete(
+  messages: ChatMessage[],
+  opts: { signal?: AbortSignal } = {}
+): Promise<string> {
+  const { groq, gemini } = getStoredKeys();
+  // 1) Groq if key present
+  if (groq) {
+    try {
+      return await groqComplete(messages, groq, opts);
+    } catch { /* fall through */ }
+  }
+  // 2) Gemini if key present
+  if (gemini) {
+    try {
+      return await geminiComplete(messages, gemini, opts);
+    } catch { /* fall through */ }
+  }
+  // 3) Pollinations — no key, always works online.
+  return await pollinationsComplete(messages, opts);
+}
+
+export async function streamCloudChat(
+  history: ChatMessage[],
+  opts: { onToken: (t: string) => void; signal: AbortSignal }
+): Promise<void> {
+  const { groq, gemini } = getStoredKeys();
+  if (groq) {
+    try {
+      await streamGroq(sanitize(withPersona(history)), groq, opts);
+      return;
+    } catch { /* fall through */ }
+  }
+  if (gemini) {
+    try {
+      await streamGemini(sanitize(withPersona(history)), gemini, opts);
+      return;
+    } catch { /* fall through */ }
+  }
+  await pollinationsStream(history, opts);
 }
